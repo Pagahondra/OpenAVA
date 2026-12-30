@@ -90,7 +90,20 @@ fn pages(store: &Store, id: BoqId, logo: Option<(u32, u32)>, lang: Lang) -> Vec<
     let tree = store.boq_tree(id).unwrap();
     let project = store.project(tree.boq.project_id).unwrap();
     let (company, offer) = (store.company().unwrap(), store.offer(id, lang).unwrap());
-    lay_out(&Content { tree: &tree, project: &project, company: &company, offer: &offer, lang }, logo).unwrap().0
+    let bidder_texts = store.bidder_texts(id).unwrap();
+    lay_out(
+        &Content {
+            tree: &tree,
+            bidder_texts: &bidder_texts,
+            project: &project,
+            company: &company,
+            offer: &offer,
+            lang,
+        },
+        logo,
+    )
+    .unwrap()
+    .0
 }
 
 fn no_overlap(pattern: &str) {
@@ -157,4 +170,30 @@ fn unknown_characters_and_shortening() {
     let short = fonts.fit("Beton- und Stahlbetonarbeiten im Erdgeschoss", style, 100.0);
     assert!(short.starts_with("Beton- und") && short.ends_with('…') && fonts.width(&short, style) <= 100.0, "{short}");
     assert_eq!(fonts.fit("Beton", style, 100.0), "Beton");
+}
+
+#[path = "../../tests/tender/mod.rs"]
+mod tender;
+
+#[test]
+fn a_clients_lv() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.save_company(&Company { name: "Musterbau".into(), ..Company::default() }).unwrap();
+    let read = crate::gaeb::read(tender::TENDER.as_bytes()).unwrap();
+    let boq = store.import_tender(None, &read).unwrap().id;
+    let item = store.boq_tree(boq).unwrap().items()[0].item.id;
+    store.fill_in(item, 1, "Musterschalung").unwrap();
+    for (long_texts, notes) in [(true, 1), (false, 0)] {
+        let offer = store.offer(boq, Lang::De).unwrap();
+        store.save_offer(boq, &Offer { long_texts, ..offer }).unwrap();
+        let pages = pages(&store, boq, None, Lang::De);
+        assert_tidy(&pages, "a client's LV");
+        let all: Vec<&str> = pages.iter().flat_map(|page| &page.writings).map(|w| w.text.as_str()).collect();
+        let count = |text: &str| all.iter().filter(|written| **written == text).count();
+        assert_eq!(count("Vorbemerkungen"), notes);
+        assert_eq!(count("Alle Maße sind am Bau zu prüfen."), notes);
+        assert_eq!(count("Bieterangabe 1, Fabrikat der Schalung: Musterschalung"), 1);
+        assert_eq!((count("Vergabenummer"), count("M-2027-04"), count("Stadt Musterstadt")), (1, 1, 1));
+        assert_eq!(count("Alternative zu Position 01.01.0010, nicht in der Summe enthalten"), 1);
+    }
 }

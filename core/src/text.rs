@@ -4,7 +4,7 @@ use crate::error::{Error, Field, Problem, Result};
 
 /// Generous, but keeps a runaway paste or tool call out of the database.
 const MAX_LONG_TEXT: usize = 100_000;
-const MAX_LINE: usize = 1_000;
+pub const MAX_LINE: usize = 1_000;
 /// An address and the like has to fit beside other things on the first page.
 const MAX_BLOCK: usize = 500;
 const MAX_BLOCK_LINES: usize = 10;

@@ -22,7 +22,7 @@ macro_rules! ids {
         }
     )*};
 }
-ids!(ProjectId, BoqId, SectionId, ItemId, CatalogEntryId, CatalogPriceId);
+ids!(ProjectId, BoqId, SectionId, ItemId, NoteId, CatalogEntryId, CatalogPriceId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
@@ -44,6 +44,43 @@ pub struct Boq {
     pub layout: OzLayout,
     /// VAT in hundredths of a percent: 1900 = 19 %.
     pub vat_basis_points: u32,
+    /// Set if the LV came from a client. It is locked then, see [`crate::Error::Locked`].
+    pub tender: Option<TenderInfo>,
+}
+
+/// What a client's file says about the tender.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenderInfo {
+    /// Vergabenummer
+    pub award_number: String,
+    /// Name and address as on the envelope.
+    pub client: String,
+    /// Eröffnungstermin, `YYYY-MM-DD`: the offer has to be there by then.
+    pub opening: Option<String>,
+    /// `HH:MM`
+    pub opening_time: Option<String>,
+    /// How many decimals an EP may have.
+    pub price_decimals: u32,
+}
+
+/// A gap in the text of a position that the bidder fills in, such as the make.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BidderText {
+    /// The number of the gap in the text.
+    pub mark: u32,
+    pub caption: String,
+    /// Empty until it is filled in.
+    pub value: String,
+}
+
+/// A text between titles and positions, such as Vorbemerkungen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub id: NoteId,
+    pub title: String,
+    pub text: String,
+    /// Its place among everything on the same level.
+    pub rank: i64,
 }
 
 /// How many digits the numbers of titles and positions have.
@@ -90,6 +127,10 @@ pub struct Section {
     pub kind: SectionKind,
     pub number: String,
     pub title: String,
+    /// The place in a client's LV; 0 where the numbers give the order.
+    pub rank: i64,
+    /// Only holds the positions of an LV without titles and has no number to show.
+    pub implied: bool,
 }
 
 /// Whether a position belongs to the sum of the offer.
@@ -151,6 +192,10 @@ pub struct Item {
     pub catalog_entry_id: Option<CatalogEntryId>,
     /// The catalogue price at that moment.
     pub catalog_price: Option<UnitPrice>,
+    /// The place in a client's LV; 0 where the numbers give the order.
+    pub rank: i64,
+    /// The client leaves the quantity to the bidder.
+    pub quantity_open: bool,
 }
 
 impl Item {
@@ -192,6 +237,8 @@ pub struct ItemPatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoqTree {
     pub boq: Boq,
+    /// Texts that belong to the LV as a whole.
+    pub notes: Vec<Note>,
     pub sections: Vec<SectionNode>,
 }
 
@@ -202,6 +249,34 @@ pub struct SectionNode {
     pub oz: String,
     pub children: Vec<SectionNode>,
     pub items: Vec<ItemNode>,
+    pub notes: Vec<Note>,
+}
+
+/// Something on one level of the LV.
+#[derive(Debug, Clone, Copy)]
+pub enum Entry<'a> {
+    Note(&'a Note),
+    Item(&'a ItemNode),
+    Section(&'a SectionNode),
+}
+
+impl Entry<'_> {
+    const fn rank(&self) -> i64 {
+        match self {
+            Self::Note(note) => note.rank,
+            Self::Item(node) => node.item.rank,
+            Self::Section(node) => node.section.rank,
+        }
+    }
+}
+
+/// Everything on one level in the order to show it.
+fn in_order<'a>(notes: &'a [Note], items: &'a [ItemNode], sections: &'a [SectionNode]) -> Vec<Entry<'a>> {
+    let sections = sections.iter().map(Entry::Section);
+    let mut entries: Vec<_> =
+        notes.iter().map(Entry::Note).chain(items.iter().map(Entry::Item)).chain(sections).collect();
+    entries.sort_by_key(Entry::rank);
+    entries
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +295,11 @@ pub struct Sums {
 }
 
 impl SectionNode {
+    /// What stands below, in the order of the LV.
+    pub fn entries(&self) -> Vec<Entry<'_>> {
+        in_order(&self.notes, &self.items, &self.children)
+    }
+
     pub fn sums(&self) -> Sums {
         let items = self.items.iter().map(|node| match node.item.total() {
             Some(net) => Sums { net: if node.item.kind.counts() { net } else { Money::ZERO }, unpriced: 0 },
@@ -236,6 +316,11 @@ impl SectionNode {
 }
 
 impl BoqTree {
+    /// The top level in the order of the LV.
+    pub fn entries(&self) -> Vec<Entry<'_>> {
+        in_order(&self.notes, &[], &self.sections)
+    }
+
     pub fn sums(&self) -> Sums {
         add_up(self.sections.iter().map(SectionNode::sums))
     }

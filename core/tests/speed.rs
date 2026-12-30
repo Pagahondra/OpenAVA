@@ -4,12 +4,14 @@
 //! Real times: `cargo test --release -p openava-core --test speed -- --nocapture`
 #![allow(clippy::unwrap_used)]
 
+mod tender;
+
 use std::time::{Duration, Instant};
 
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::pdf::offer_pdf;
-use openava_core::{Quantity, Store, UnitPrice};
+use openava_core::{Quantity, Store, UnitPrice, gaeb};
 
 fn timed<T>(what: &str, limit: Duration, work: impl FnOnce() -> T) -> T {
     let begun = Instant::now();
@@ -52,6 +54,26 @@ fn a_large_lv() {
             store.update_item(id, &patch).unwrap();
         }
     });
+}
+
+#[test]
+fn a_large_tender() {
+    let titles: String = (1..=25)
+        .map(|n| {
+            let items: String = (1..=200).map(|i| tender::item(&format!("{i:04}"), "2", "Wand &amp; Decke")).collect();
+            format!(
+                r#"<BoQCtgy ID="C{n}" RNoPart="{n:02}"><LblTx><span>Titel</span></LblTx>
+                   <BoQBody><Itemlist>{items}</Itemlist></BoQBody></BoQCtgy>"#
+            )
+        })
+        .collect();
+    let file = tender::around(&titles);
+    let tender = timed("reading a tender", Duration::from_secs(10), || gaeb::read(file.as_bytes()).unwrap());
+    let mut store = Store::open_in_memory().unwrap();
+    let boq = timed("storing it", Duration::from_secs(10), || store.import_tender(None, &tender).unwrap().id);
+    let tree = timed("showing it", Duration::from_secs(3), || store.boq_tree(boq).unwrap());
+    assert_eq!(tree.items().len(), 5_000);
+    timed("checking it", Duration::from_secs(3), || store.check_boq(boq).unwrap());
 }
 
 #[test]

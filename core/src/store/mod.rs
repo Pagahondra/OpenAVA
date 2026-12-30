@@ -3,6 +3,7 @@
 mod boq;
 mod catalog;
 mod offer;
+mod tender;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_initial.sql"),
     include_str!("../../migrations/0002_offers.sql"),
     include_str!("../../migrations/0003_item_kinds.sql"),
+    include_str!("../../migrations/0004_tenders.sql"),
 ];
 
 /// How long to wait for another process before giving up.

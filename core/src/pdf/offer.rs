@@ -1,10 +1,15 @@
 //! What an offer says, and in which order.
 
+use std::collections::HashMap;
+
 use super::sheet::{Fonts, HEIGHT, LEFT, Page, RIGHT, Sheets, Style, mm};
 use crate::date::format_date;
 use crate::error::Result;
 use crate::i18n::{Lang, Text};
-use crate::model::{BoqTree, Company, ItemKind, ItemNode, Offer, Project, SectionKind, SectionNode, Sums};
+use crate::model::{
+    BidderText, BoqTree, Company, Entry, ItemId, ItemKind, ItemNode, Note, Offer, Project, SectionKind, SectionNode,
+    Sums,
+};
 use crate::number::{Money, format_percent};
 
 const BODY: Style = Style::plain(10.0);
@@ -46,12 +51,16 @@ const OPTIONAL: Text =
     Text::new("Bedarfsposition, nicht in der Summe enthalten", "optional, not included in the total");
 const OPTIONAL_COUNTED: Text = Text::new("Bedarfsposition, in der Summe enthalten", "optional, included in the total");
 const ALTERNATIVE_TO: Text = Text::new("Alternative zu Position", "alternative to position");
+const BIDDER_TEXT: Text = Text::new("Bieterangabe", "Bidder's entry");
+const AWARD_NUMBER: Text = Text::new("Vergabenummer", "Tender number");
 const NOT_IN_SUM: Text = Text::new("nicht in der Summe enthalten", "not included in the total");
 /// Stands where a position has no price.
 const NO_PRICE: &str = "–";
 
 pub struct Content<'a> {
     pub tree: &'a BoqTree,
+    /// What the bidder has filled in.
+    pub bidder_texts: &'a HashMap<ItemId, Vec<BidderText>>,
     pub project: &'a Project,
     pub company: &'a Company,
     pub offer: &'a Offer,
@@ -191,9 +200,11 @@ impl Layout<'_> {
                 right = self.column(INFO, right, RIGHT - INFO, block, SMALL) + 5.0;
             }
         }
+        let award_number = content.tree.boq.tender.as_ref().map(|tender| tender.award_number.clone());
         let facts = [
             (OFFER_NUMBER, Some(offer.number.clone())),
             (DATE, Some(self.date(&offer.date))),
+            (AWARD_NUMBER, award_number.filter(|number| !number.is_empty())),
             (VALID_UNTIL, offer.valid_until.as_deref().map(|date| self.date(date))),
         ];
         for (name, value) in facts {
@@ -271,16 +282,16 @@ impl Layout<'_> {
     // The table
 
     fn table(&mut self) {
-        let sections = &self.content.tree.sections;
-        if sections.is_empty() {
+        let tree = self.content.tree;
+        if tree.sections.is_empty() {
             return;
         }
         self.need(90.0);
         self.in_table = true;
         self.table_head();
         let mut headings = Vec::new();
-        for section in sections {
-            self.section(section, &mut headings);
+        for entry in tree.entries() {
+            self.entry(entry, &mut headings);
         }
         self.in_table = false;
     }
@@ -301,19 +312,50 @@ impl Layout<'_> {
         self.sheets.y = line + 5.0;
     }
 
+    fn entry<'s>(&mut self, entry: Entry<'s>, headings: &mut Vec<&'s SectionNode>) {
+        match entry {
+            Entry::Note(note) => self.note(note, headings),
+            Entry::Item(item) => self.item(item, headings),
+            Entry::Section(section) => self.section(section, headings),
+        }
+    }
+
+    /// A client's Vorbemerkungen. The client knows them, so they only come with the Langtexte.
+    fn note(&mut self, note: &Note, headings: &mut Vec<&SectionNode>) {
+        if !self.content.offer.long_texts {
+            return;
+        }
+        let (x, width) = (self.columns.text, self.columns.price_right - self.columns.text);
+        let title = self.sheets.fonts.wrap(&note.title, CELL_BOLD, width);
+        let text = self.sheets.fonts.wrap(&note.text, LONG_TEXT, width);
+        let parts = [(title, CELL_BOLD), (text, LONG_TEXT)];
+        let together = parts.iter().map(|(lines, style)| lines.len().min(2) as f32 * style.leading()).sum();
+        self.headings(headings, together);
+        self.need(together);
+        for (lines, style) in parts {
+            for line in lines.iter().filter(|_| !(note.title.is_empty() && style == CELL_BOLD)) {
+                self.need(style.leading());
+                let y = self.sheets.y;
+                self.sheets.write(x, y, line, style);
+                self.sheets.y += style.leading();
+            }
+        }
+        self.sheets.y += 7.0;
+    }
+
     /// Headings wait for the first position below them, so that none is left alone at the foot of a page.
     fn section<'s>(&mut self, section: &'s SectionNode, headings: &mut Vec<&'s SectionNode>) {
         headings.push(section);
-        for item in &section.items {
-            self.item(item, headings);
-        }
-        for child in &section.children {
-            self.section(child, headings);
+        for entry in section.entries() {
+            self.entry(entry, headings);
         }
         self.headings(headings, 0.0);
 
         let style = CELL_BOLD;
-        let name = format!("{} {} {} {}", self.say(SUM), kind(section), section.oz, section.section.title);
+        let name = match section.section.implied {
+            true => format!("{} {}", self.say(SUM), section.section.title),
+            false => format!("{} {} {} {}", self.say(SUM), kind(section), section.oz, section.section.title),
+        };
         let sum = self.money(section.sums().net);
         let room = self.columns.price_right - self.columns.text;
         let name = self.sheets.fonts.fit(&name, style, room);
@@ -372,6 +414,15 @@ impl Layout<'_> {
             },
         };
         let note = if note.is_empty() { Vec::new() } else { self.sheets.fonts.wrap(&note, SMALL, price - x) };
+        let filled = self.content.bidder_texts.get(&item.id).into_iter().flatten().filter(|gap| !gap.value.is_empty());
+        let filled: Vec<_> = filled
+            .map(|gap| match gap.caption.as_str() {
+                "" => format!("{} {}: {}", self.say(BIDDER_TEXT), gap.mark, gap.value),
+                caption => format!("{} {}, {caption}: {}", self.say(BIDDER_TEXT), gap.mark, gap.value),
+            })
+            .collect();
+        let filled =
+            if filled.is_empty() { Vec::new() } else { self.sheets.fonts.wrap(&filled.join("\n"), CELL, price - x) };
         let together =
             (short.len().min(3) + note.len()) as f32 * CELL.leading() + long.len().min(2) as f32 * LONG_TEXT.leading();
         self.headings(headings, together);
@@ -387,7 +438,7 @@ impl Layout<'_> {
         let total = item.total().map_or_else(|| NO_PRICE.to_owned(), |total| amount(item.kind, total, lang));
         self.sheets.write_right(RIGHT, y, &total, CELL);
 
-        for (lines, style) in [(short, CELL_BOLD), (note, SMALL), (long, LONG_TEXT)] {
+        for (lines, style) in [(short, CELL_BOLD), (note, SMALL), (long, LONG_TEXT), (filled, CELL)] {
             for (n, line) in lines.iter().enumerate() {
                 // The first line stands beside the figures, which are already written.
                 if n > 0 || style != CELL_BOLD {
@@ -414,7 +465,8 @@ impl Layout<'_> {
         self.flow(&heading, Style::bold(11.0));
         self.sheets.y += 4.0;
         for section in &tree.sections {
-            let name = format!("{} {}", kind(section), section.oz);
+            let name =
+                if section.section.implied { String::new() } else { format!("{} {}", kind(section), section.oz) };
             let sum = self.money(section.sums().net);
             self.sum(&name, &section.section.title, &sum, CELL);
         }

@@ -1,0 +1,515 @@
+//! From the XML to a [`Tender`].
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use roxmltree::{Document, Node, ParsingOptions};
+
+use super::text::{LocalName, Plain};
+use super::{GaebError, MAX_FILE, Notice, NoticeCode, Tender, TenderEntry, TenderItem, TenderSection, decode};
+use crate::error::{Field, Result};
+use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, TenderInfo};
+use crate::number::{Quantity, parse_percent};
+use crate::{i18n::Lang, text};
+
+/// A position needs about 40 nodes, so this is enough for 50,000 of them and still fits into memory.
+const MAX_NODES: u32 = 2_000_000;
+/// Far more than the schema allows; protects against files made to exhaust the stack.
+const MAX_DEPTH: u16 = 100;
+
+/// Read or deliberately left out, because it does not matter for the offer.
+const KNOWN_IN_ITEM: &[&str] = &[
+    "ALNGroupNo",
+    "ALNSerNo",
+    "Provis",
+    "LumpSumItem",
+    "HourIt",
+    "KeyIt",
+    "UPBkdn",
+    "MarkupIt",
+    "RefDescr",
+    "RefRNo",
+    "RefPerfNo",
+    "HoldOutType",
+    "UseDur",
+    "UseDurLblTime",
+    "RefBaseItem",
+    "QtyTBD",
+    "Qty",
+    "QtySplit",
+    "QU",
+    "CtlgAssign",
+    "VAT",
+    "Description",
+    "SumDescr",
+    "SubDescr",
+    "QtyDeterm",
+];
+const KNOWN_IN_SECTION: &[&str] =
+    &["LblTx", "CPVCode", "ALNBGroupNo", "ALNBSerNo", "NotApplBoQ", "CtlgAssign", "BoQBody"];
+
+pub fn tender(file: &[u8]) -> Result<Tender> {
+    if file.len() > MAX_FILE {
+        return Err(GaebError::TooLarge.into());
+    }
+    let (xml, guessed) = decode::decode(file);
+    if !xml.trim_start().starts_with('<') {
+        return Err(if is_old_format(&xml) { GaebError::OldFormat } else { GaebError::NotGaeb }.into());
+    }
+    let options = ParsingOptions { allow_dtd: false, nodes_limit: MAX_NODES, ..ParsingOptions::default() };
+    let document = Document::parse_with_options(&xml, options).map_err(|e| match e {
+        roxmltree::Error::NodesLimitReached => GaebError::TooLarge,
+        e => GaebError::Broken(e.to_string()),
+    })?;
+    check_depth(&document)?;
+
+    let root = document.root_element();
+    if !root.has_tag_name_in("GAEB") {
+        return Err(GaebError::NotGaeb.into());
+    }
+    let award = child(root, "Award").ok_or(GaebError::NoBoq)?;
+    let phase = line(award, "DP");
+    if !matches!(phase.as_str(), "81" | "82" | "83" | "83Z") {
+        return Err(GaebError::NotATender(phase).into());
+    }
+    let boq = child(award, "BoQ").ok_or(GaebError::NoBoq)?;
+    let body = child(boq, "BoQBody").ok_or(GaebError::NoBoq)?;
+
+    let mut reader = Reader { numbers: numbers(boq), notices: Vec::new(), ignored: BTreeMap::new(), vat: Vec::new() };
+    let version = child(root, "GAEBInfo").map(|info| line(info, "Version")).unwrap_or_default();
+    if !matches!(version.as_str(), "3.2" | "3.3") {
+        reader.notice(NoticeCode::Version, "", &version);
+    }
+    if guessed {
+        reader.notice(NoticeCode::Encoding, "", "");
+    }
+    reader.read(root, award, boq, body, file)
+}
+
+/// The predecessors are plain text: 80 columns per line, or keywords in brackets.
+fn is_old_format(text: &str) -> bool {
+    let first = text.trim_start().lines().next().unwrap_or_default();
+    first.starts_with("#begin") || (first.len() >= 74 && first.starts_with("00"))
+}
+
+/// Everything after this may call itself for the children of a node.
+fn check_depth(document: &Document<'_>) -> Result<()> {
+    let mut depths: Vec<u16> = Vec::new();
+    for node in document.descendants() {
+        let above = node.parent().and_then(|parent| depths.get(parent.id().get_usize())).copied().unwrap_or(0);
+        if above >= MAX_DEPTH {
+            return Err(GaebError::Broken("nested too deeply".into()).into());
+        }
+        // The nodes come in the order of their numbers.
+        depths.push(above + 1);
+    }
+    Ok(())
+}
+
+struct Reader<'a> {
+    /// What the references in the file point to, by ID.
+    numbers: HashMap<&'a str, String>,
+    notices: Vec<Notice>,
+    /// Elements that are not taken over: how often, and where first.
+    ignored: BTreeMap<String, (usize, String)>,
+    /// The VAT rates of the positions with their OZ.
+    vat: Vec<(u32, String)>,
+}
+
+/// Where in the LV the reader is.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    /// The OZ of everything above, with a dot at the end.
+    prefix: &'a str,
+    /// Lots are only on the first level.
+    lots: bool,
+    /// Within an area that is an alternative to another one.
+    alternative: bool,
+}
+
+impl Reader<'_> {
+    fn read(
+        mut self,
+        root: Node<'_, '_>,
+        award: Node<'_, '_>,
+        boq: Node<'_, '_>,
+        body: Node<'_, '_>,
+        file: &[u8],
+    ) -> Result<Tender> {
+        let project = child(root, "PrjInfo");
+        let award_info = child(award, "AwardInfo");
+        for place in [project, award_info].into_iter().flatten() {
+            let currency = line(place, "Cur");
+            if !matches!(currency.to_uppercase().as_str(), "" | "EUR" | "EURO" | "€") {
+                return Err(GaebError::Currency(currency).into());
+            }
+        }
+
+        let boq_info = child(boq, "BoQInfo");
+        let info = |name: &str| boq_info.map(|info| line(info, name)).unwrap_or_default();
+        let lots = boq_info.is_some_and(|info| {
+            children(info, "BoQBkdn").next().is_some_and(|level| line(level, "Type").eq_ignore_ascii_case("Lot"))
+        });
+
+        // Conditions and the like come before the LV.
+        let owner = child(award, "OWN");
+        let mut entries = Vec::new();
+        for place in [project, owner, Some(award), Some(root)].into_iter().flatten() {
+            for node in children(place, "AddText") {
+                let title = child(node, "OutlineAddText").map(|n| self.plain(n, "").line()).unwrap_or_default();
+                let text = child(node, "DetailAddText").map(|n| self.plain(n, "").text).unwrap_or_default();
+                entries.push(note(title, &text)?);
+            }
+        }
+        let content = self.body(body, Place { prefix: "", lots, alternative: false })?;
+        if content.iter().any(|entry| matches!(entry, TenderEntry::Item(_))) {
+            let title = first_of([info("LblBoQ"), info("Name")]);
+            entries.push(TenderEntry::Section(TenderSection {
+                kind: SectionKind::Title,
+                number: String::new(),
+                title,
+                entries: content,
+            }));
+        } else {
+            entries.extend(content);
+        }
+
+        if children(boq, "LotGrp").next().is_some() {
+            self.notice(NoticeCode::LotGroups, "", "");
+        }
+        if child(award, "WgChange").is_some() {
+            self.ignored.insert("WgChange".into(), (1, String::new()));
+        }
+        let asked = boq.descendants().filter(|n| n.has_tag_name_in("UPBkdn") && n.text() == Some("Yes")).count();
+        if asked > 0 {
+            self.notice(NoticeCode::PriceBreakdown, "", &asked.to_string());
+        }
+        for (name, (count, oz)) in std::mem::take(&mut self.ignored) {
+            let detail = if count > 1 { format!("{name} ({count} ×)") } else { name };
+            self.notice(NoticeCode::Ignored, &oz, &detail);
+        }
+        let vat_basis_points = self.usual_vat();
+
+        let project_name = project.map(|p| line(p, "NamePrj")).unwrap_or_default();
+        let project_label = project.map(|p| line(p, "LblPrj")).unwrap_or_default();
+        let title = first_of([info("LblBoQ"), info("Name"), "Ausschreibung".into()]);
+        Ok(Tender {
+            project: cut(&first_of([project_name, project_label.clone(), title.clone()]), 60),
+            project_description: cut(&project_label, 100),
+            name: cut(&first_of([info("Name"), title.clone()]), 20),
+            title: cut(&title, 60),
+            info: TenderInfo {
+                award_number: cut(&owner.map(|o| line(o, "AwardNo")).unwrap_or_default(), 60),
+                client: owner.and_then(|o| child(o, "Address")).map(address).unwrap_or_default(),
+                opening: award_info.map(|a| line(a, "OpenDate")).unwrap_or_default().get(..10).map(str::to_owned),
+                opening_time: award_info.map(|a| line(a, "OpenTime")).unwrap_or_default().get(..5).map(str::to_owned),
+                price_decimals: if project.is_some_and(|p| line(p, "UPFracDig") == "3") { 3 } else { 2 },
+            },
+            vat_basis_points,
+            notices: self.notices,
+            entries,
+            file: file.to_vec(),
+        })
+    }
+
+    fn body(&mut self, body: Node<'_, '_>, place: Place<'_>) -> Result<Vec<TenderEntry>> {
+        let mut entries = Vec::new();
+        let mut used = HashSet::new();
+        self.collect(body, place, &mut used, &mut entries)?;
+        Ok(entries)
+    }
+
+    fn collect(
+        &mut self,
+        node: Node<'_, '_>,
+        place: Place<'_>,
+        used: &mut HashSet<String>,
+        entries: &mut Vec<TenderEntry>,
+    ) -> Result<()> {
+        for child in node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "Itemlist" => self.collect(child, place, used, entries)?,
+                "BoQCtgy" => entries.push(self.section(child, place, used)?),
+                "Item" => entries.push(self.item(child, place, used)?),
+                "Remark" => entries.push(self.remark(child, place)?),
+                "PerfDescr" => {
+                    let title = format!("Ausführungsbeschreibung {} {}", line(child, "PerfNo"), line(child, "PerfLbl"));
+                    let mut parts = Vec::new();
+                    for description in children(child, "Description") {
+                        let (short, long, _) = self.description(description, place.prefix)?;
+                        parts.push(if long.is_empty() { short } else { long });
+                    }
+                    entries.push(note(title, &parts.join("\n\n"))?);
+                }
+                "MarkupItem" => {
+                    let oz = format!("{}{}", place.prefix, number(child, place.prefix)?);
+                    let (short, long, _) = self.described(child, &oz)?;
+                    self.notice(NoticeCode::Surcharge, &oz, "");
+                    entries.push(note(format!("Zuschlagsposition {oz} {short}"), &long)?);
+                }
+                other => self.ignore(other, place.prefix.trim_end_matches('.')),
+            }
+        }
+        Ok(())
+    }
+
+    fn section(&mut self, node: Node<'_, '_>, place: Place<'_>, used: &mut HashSet<String>) -> Result<TenderEntry> {
+        let number = number(node, place.prefix)?;
+        let oz = format!("{}{number}", place.prefix);
+        if !used.insert(number.clone()) {
+            return Err(GaebError::NumberTwice(oz).into());
+        }
+        let title = child(node, "LblTx").map(|n| self.plain(n, &oz).line()).unwrap_or_default();
+        let title = text::line(Field::Title, &title, usize::MAX)?;
+        if yes(node, "NotApplBoQ") {
+            self.notice(NoticeCode::AreaVoid, &oz, "");
+            return note(format!("{oz} {title}: entfällt"), "");
+        }
+        self.unexpected(node, KNOWN_IN_SECTION, &oz);
+        let instead = line(node, "ALNBSerNo").parse::<u8>().is_ok_and(|serial| serial > 0);
+        if instead {
+            self.notice(NoticeCode::AreaAlternative, &oz, "");
+        }
+        let below = format!("{oz}.");
+        let inside = Place { prefix: &below, lots: false, alternative: place.alternative || instead };
+        let entries = child(node, "BoQBody").map_or_else(|| Ok(Vec::new()), |body| self.body(body, inside))?;
+        let kind = if place.lots { SectionKind::Lot } else { SectionKind::Title };
+        Ok(TenderEntry::Section(TenderSection { kind, number, title, entries }))
+    }
+
+    fn remark(&mut self, node: Node<'_, '_>, place: Place<'_>) -> Result<TenderEntry> {
+        let (short, long, _) = self.described(node, place.prefix.trim_end_matches('.'))?;
+        note(short, &long)
+    }
+
+    fn item(&mut self, node: Node<'_, '_>, place: Place<'_>, used: &mut HashSet<String>) -> Result<TenderEntry> {
+        let number = number(node, place.prefix)?;
+        let oz = format!("{}{number}", place.prefix);
+        if !used.insert(number.clone()) {
+            return Err(GaebError::NumberTwice(oz).into());
+        }
+        self.unexpected(node, KNOWN_IN_ITEM, &oz);
+        let (short_text, long, bidder_texts) = self.described(node, &oz)?;
+
+        let mut parts = vec![self.reference(node), long];
+        for sub in children(node, "SubDescr") {
+            parts.push(self.sub_description(sub, &oz)?);
+        }
+        parts.retain(|part| !part.is_empty());
+
+        if child(node, "HoldOutType").is_some() || child(node, "UseDur").is_some() {
+            let duration = format!("{} {}", line(node, "UseDur"), line(node, "UseDurLblTime"));
+            self.notice(NoticeCode::HireTime, &oz, duration.trim());
+        }
+        if let Ok(vat) = parse_percent(&line(node, "VAT"), Lang::En) {
+            self.vat.push((vat, oz.clone()));
+        }
+
+        let quantity_open = child(node, "QtyTBD").is_some();
+        let written = line(node, "Qty");
+        let quantity = if quantity_open {
+            Quantity::ZERO
+        } else if written.is_empty() {
+            // „Pauschal“ often comes without a quantity.
+            if yes(node, "LumpSumItem") { Quantity::parse("1")? } else { Quantity::ZERO }
+        } else {
+            Quantity::parse(written.strip_prefix('+').unwrap_or(&written))
+                .map_err(|_| GaebError::Quantity { oz: oz.clone(), text: written.clone() })?
+        };
+        let full_unit = line(node, "QU");
+        let unit = cut(&full_unit, 4);
+        if unit != full_unit {
+            self.notice(NoticeCode::UnitCut, &oz, &full_unit);
+        }
+
+        let alternatives = match (line(node, "ALNGroupNo").parse(), line(node, "ALNSerNo").parse()) {
+            (Ok(group), Ok(serial)) if group <= 999 && serial <= 9 => Some(Alternatives { group, serial }),
+            _ => None,
+        };
+        let kind = match line(node, "Provis").as_str() {
+            _ if place.alternative || alternatives.is_some_and(|a| a.serial > 0) => ItemKind::Alternative,
+            "WithoutTotal" => ItemKind::Optional,
+            "WithTotal" => ItemKind::OptionalCounted,
+            _ => ItemKind::Normal,
+        };
+        Ok(TenderEntry::Item(Box::new(TenderItem {
+            number,
+            short_text,
+            long_text: text::long_text(&parts.join("\n\n"))?,
+            quantity,
+            quantity_open,
+            unit: text::unit(&unit)?,
+            kind,
+            alternatives,
+            bidder_texts,
+        })))
+    }
+
+    /// A line that says which other text belongs to this one.
+    fn reference(&self, node: Node<'_, '_>) -> String {
+        let Some(target) = child(node, "RefRNo").or_else(|| child(node, "RefPerfNo")) else {
+            return String::new();
+        };
+        let Some(target) = target.attribute("IDRef").and_then(|id| self.numbers.get(id)) else {
+            return String::new();
+        };
+        let again = line(node, "RefDescr") == "Rep";
+        format!("{}: {target}", if again { "Wiederholungsbeschreibung, siehe" } else { "Siehe" })
+    }
+
+    fn sub_description(&mut self, node: Node<'_, '_>, oz: &str) -> Result<String> {
+        let (short, long, _) = self.described(node, oz)?;
+        if child(node, "QtyTBD").is_some() || yes(node, "UPSpec") || yes(node, "UPBkdn") {
+            self.notice(NoticeCode::SubDescription, oz, &line(node, "SubDNo"));
+        }
+        let amount = format!("{} {}", line(node, "Qty"), line(node, "QU"));
+        let amount = if amount.trim().is_empty() { String::new() } else { format!(" ({})", amount.trim()) };
+        let text = if long.is_empty() { short } else { long };
+        Ok(format!("Unterbeschreibung {}{amount}:\n{text}", line(node, "SubDNo")))
+    }
+
+    /// Short text, long text and gaps of whatever has a description.
+    fn described(&mut self, node: Node<'_, '_>, oz: &str) -> Result<(String, String, Vec<BidderText>)> {
+        match child(node, "Description") {
+            Some(description) => self.description(description, oz),
+            None => Ok(Default::default()),
+        }
+    }
+
+    fn description(&mut self, node: Node<'_, '_>, oz: &str) -> Result<(String, String, Vec<BidderText>)> {
+        let complete = child(node, "CompleteText");
+        let detail = complete.and_then(|n| child(n, "DetailTxt")).map(|n| self.plain(n, oz)).unwrap_or_default();
+        let outline = complete.and_then(|n| child(n, "OutlineText")).or_else(|| child(node, "OutlineText"));
+        let outline = outline.and_then(|n| child(n, "OutlTxt")).map(|n| self.plain(n, oz)).unwrap_or_default();
+
+        let long = text::long_text(&detail.text)?;
+        let mut short = outline.line();
+        if short.is_empty() {
+            short = cut(long.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim(), 70);
+        }
+        if short.chars().count() > text::MAX_LINE {
+            short = cut(&short, text::MAX_LINE);
+            self.notice(NoticeCode::ShortTextCut, oz, "");
+        }
+
+        let mut gaps: Vec<BidderText> = Vec::new();
+        let mut marks = HashSet::new();
+        for mut gap in detail.gaps.into_iter().chain(outline.gaps) {
+            if marks.insert(gap.mark) {
+                gap.caption = cut(&text::line(Field::BidderText, &gap.caption, usize::MAX)?, text::MAX_LINE);
+                gaps.push(gap);
+            }
+        }
+        Ok((text::short_text(&short)?, long, gaps))
+    }
+
+    fn plain(&mut self, node: Node<'_, '_>, oz: &str) -> Plain {
+        let mut plain = Plain::default();
+        plain.add(node);
+        if plain.pictures > 0 {
+            self.notice(NoticeCode::Picture, oz, "");
+        }
+        plain
+    }
+
+    /// The most frequent rate; positions with another one are pointed out.
+    fn usual_vat(&mut self) -> Option<u32> {
+        let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+        self.vat.iter().for_each(|(vat, _)| *counts.entry(*vat).or_default() += 1);
+        let usual = counts.into_iter().max_by_key(|&(_, count)| count)?.0;
+        for (vat, oz) in std::mem::take(&mut self.vat) {
+            if vat != usual {
+                self.notice(NoticeCode::OtherVat, &oz, &format!("{} %", crate::number::format_percent(vat, Lang::De)));
+            }
+        }
+        Some(usual).filter(|&vat| vat <= 10_000)
+    }
+
+    fn unexpected(&mut self, node: Node<'_, '_>, known: &[&str], oz: &str) {
+        for child in node.children().filter(Node::is_element) {
+            let name = child.tag_name().name();
+            if !known.contains(&name) {
+                self.ignore(name, oz);
+            }
+        }
+    }
+
+    fn ignore(&mut self, name: &str, oz: &str) {
+        self.ignored.entry(name.to_owned()).or_insert_with(|| (0, oz.to_owned())).0 += 1;
+    }
+
+    fn notice(&mut self, code: NoticeCode, oz: &str, detail: &str) {
+        self.notices.push(Notice { code, oz: oz.to_owned(), detail: cut(detail, text::MAX_LINE) });
+    }
+}
+
+fn note(title: String, text: &str) -> Result<TenderEntry> {
+    let title = text::line(Field::Title, &title, usize::MAX)?;
+    Ok(TenderEntry::Note { title: cut(&title, text::MAX_LINE), text: text::long_text(text)? })
+}
+
+/// The number of a title or position within its level, such as `0010` or `0010.A`.
+fn number(node: Node<'_, '_>, prefix: &str) -> Result<String> {
+    let part = node.attribute("RNoPart").unwrap_or_default().trim();
+    let index = node.attribute("RNoIndex").unwrap_or_default().trim();
+    let number = if index.is_empty() { part.to_owned() } else { format!("{part}.{index}") };
+    let valid = |text: &str| text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if part.is_empty() || !valid(part) || !valid(index) || number.len() > crate::numbering::MAX_OZ_LENGTH {
+        return Err(GaebError::BadNumber(format!("{prefix}{}", cut(&number, 40))).into());
+    }
+    Ok(number)
+}
+
+/// The OZ or name of everything that has an ID, because references may point forward.
+fn numbers<'a>(boq: Node<'a, '_>) -> HashMap<&'a str, String> {
+    let mut numbers = HashMap::new();
+    for node in boq.descendants() {
+        let Some(id) = node.attribute("ID") else { continue };
+        let name = match node.tag_name().name() {
+            "Item" | "MarkupItem" | "BoQCtgy" => {
+                let mut parts: Vec<_> = node.ancestors().filter_map(|n| n.attribute("RNoPart")).collect();
+                parts.reverse();
+                parts.extend(node.attribute("RNoIndex"));
+                format!("Position {}", parts.join("."))
+            }
+            "PerfDescr" => format!("Ausführungsbeschreibung {} {}", line(node, "PerfNo"), line(node, "PerfLbl")),
+            _ => continue,
+        };
+        numbers.insert(id, name);
+    }
+    numbers
+}
+
+/// Name and address as on the envelope.
+fn address(node: Node<'_, '_>) -> String {
+    let town = format!("{} {}", line(node, "PCode"), line(node, "City"));
+    let lines = ["Name1", "Name2", "Name3", "Name4", "Street"].map(|name| line(node, name));
+    let lines = lines.iter().map(String::as_str).chain([town.trim()]);
+    // Far more than the schema allows, but still within the limits of an address.
+    lines.filter(|line| !line.is_empty()).map(|line| cut(line, 80)).collect::<Vec<_>>().join("\n")
+}
+
+fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    node.children().find(|n| n.has_tag_name_in(name))
+}
+
+fn children<'a, 'i>(node: Node<'a, 'i>, name: &str) -> impl Iterator<Item = Node<'a, 'i>> {
+    node.children().filter(move |n| n.has_tag_name_in(name))
+}
+
+/// The text of a simple element on one line, or nothing.
+fn line(node: Node<'_, '_>, name: &str) -> String {
+    let text = child(node, name).and_then(|n| n.text()).unwrap_or_default();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn yes(node: Node<'_, '_>, name: &str) -> bool {
+    line(node, name) == "Yes"
+}
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect::<String>().trim_end().to_owned()
+}
+
+fn first_of<const N: usize>(texts: [String; N]) -> String {
+    texts.into_iter().find(|text| !text.is_empty()).unwrap_or_default()
+}

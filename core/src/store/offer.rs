@@ -56,8 +56,9 @@ impl Store {
     /// The offer for an LV. As long as none is stored, a suggestion made from earlier offers.
     pub fn offer(&self, id: BoqId, lang: Lang) -> Result<Offer> {
         let conn = &self.conn;
-        let project: i64 =
-            found(conn.query_row("SELECT project_id FROM boqs WHERE id = ?1", [id], |row| row.get(0)), Entity::Boq)?;
+        let sql = "SELECT project_id, client FROM boqs LEFT JOIN tenders ON boq_id = id WHERE id = ?1";
+        let (project, tender_client): (i64, Option<String>) =
+            found(conn.query_row(sql, [id], |row| Ok((row.get(0)?, row.get(1)?))), Entity::Boq)?;
         if let Some(offer) = stored(conn, "boq_id = ?1", id.0)? {
             return Ok(offer);
         }
@@ -68,7 +69,10 @@ impl Store {
             number: free_number(conn, last.as_ref(), &date)?,
             valid_until: conn.query_row("SELECT date(?1, '+30 days')", [&date], |row| row.get(0))?,
             date,
-            client: same_project.map(|offer| offer.client).unwrap_or_default(),
+            client: tender_client
+                .filter(|client| !client.is_empty())
+                .or_else(|| same_project.map(|offer| offer.client))
+                .unwrap_or_default(),
             intro: last.as_ref().map_or_else(|| INTRO.get(lang).to_owned(), |offer| offer.intro.clone()),
             closing: last.as_ref().map_or_else(|| CLOSING.get(lang).to_owned(), |offer| offer.closing.clone()),
             long_texts: last.is_none_or(|offer| offer.long_texts),
