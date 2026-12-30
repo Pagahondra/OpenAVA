@@ -4,9 +4,11 @@
 //! but OpenAVA cannot represent becomes a [`Notice`]; what would lead to a wrong offer is refused.
 
 mod decode;
+mod own;
 mod read;
 mod text;
 mod write;
+mod xml;
 
 use crate::error::{Error, Result};
 use crate::i18n::{Lang, Text};
@@ -243,6 +245,8 @@ pub enum GaebError {
     NumberTwice(String),
     /// Only a client's tender can be answered.
     NotFromTender,
+    /// A client's LV is not sent out as a tender of one's own.
+    FromTender,
     /// The address of the own company does not consist of what GAEB asks for.
     Address,
     /// The LV and the client's file do not contain the same.
@@ -296,6 +300,13 @@ impl GaebError {
                 ),
                 "",
             ),
+            Self::FromTender => (
+                Text::new(
+                    "Nur ein eigenes LV lässt sich als Ausschreibung (X83) speichern",
+                    "only an LV of your own can be saved as a tender (X83)",
+                ),
+                "",
+            ),
             Self::Address => (
                 Text::new(
                     "Die GAEB-Datei braucht die Anschrift der eigenen Firma mit Straße und darunter Postleitzahl und \
@@ -343,6 +354,20 @@ pub fn offer_x84(store: &Store, id: BoqId) -> Result<Vec<u8>> {
         today: &store.today()?,
     };
     write::offer(&file, &content)
+}
+
+/// An LV of one's own as a tender in X83. As the format demands, it contains no prices.
+pub fn tender_x83(store: &Store, id: BoqId) -> Result<Vec<u8>> {
+    let tree = store.boq_tree(id)?;
+    if tree.boq.tender.is_some() {
+        return Err(GaebError::FromTender.into());
+    }
+    own::tender(&own::Content {
+        project: &store.project(tree.boq.project_id)?,
+        tree: &tree,
+        company: &store.company()?,
+        today: &store.today()?,
+    })
 }
 
 impl Tender {

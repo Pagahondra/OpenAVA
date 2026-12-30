@@ -4,12 +4,12 @@
 //! client's program finds the prices by them.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 
 use roxmltree::Node;
 
 use super::read::{self, File, Place, child, children, cut, first_of, line, number, yes};
 use super::text::LocalName;
+use super::xml::Xml;
 use super::{GaebError, MAX_AMOUNT};
 use crate::error::{Error, Result};
 use crate::i18n::Lang;
@@ -51,17 +51,7 @@ struct Writer<'a> {
 impl Writer<'_> {
     fn write(&mut self, file: &File<'_, '_>) -> Result<()> {
         let (version, date) = if file.version.as_str() < "3.3" { ("3.2", "2013-10") } else { ("3.3", "2021-05") };
-        self.xml.text.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        let namespace = format!("http://www.gaeb.de/GAEB_DA_XML/DA84/{version}");
-        self.xml.open("GAEB", &[("xmlns", &namespace)]);
-
-        self.xml.open("GAEBInfo", &[]);
-        self.xml.leaf("Version", version);
-        self.xml.leaf("VersDate", date);
-        self.xml.leaf("Date", self.content.today);
-        self.xml.leaf("ProgSystem", concat!("OpenAVA ", env!("CARGO_PKG_VERSION")));
-        self.xml.leaf("ProgName", "OpenAVA");
-        self.xml.close("GAEBInfo");
+        self.xml.head("84", (version, date), self.content.today);
 
         let project = child(file.root, "PrjInfo");
         if let Some(project) = project.filter(|&p| !line(p, "NamePrj").is_empty()) {
@@ -86,7 +76,7 @@ impl Writer<'_> {
         self.xml.close("AwardInfo");
 
         self.xml.open("CTR", &[]);
-        self.address()?;
+        address(&mut self.xml, self.content.company)?;
         if let Some(owner) = child(file.award, "OWN") {
             self.xml.copy(owner, &["AwardNo"]);
         }
@@ -104,23 +94,6 @@ impl Writer<'_> {
         for name in ["BoQ", "Award", "GAEB"] {
             self.xml.close(name);
         }
-        Ok(())
-    }
-
-    /// GAEB wants street and town apart, while people write lines as on an envelope.
-    fn address(&mut self) -> Result<()> {
-        let address = parts_of_address(self.content.company).ok_or(GaebError::Address)?;
-        self.xml.open("Address", &[]);
-        for (name, value) in ["Name1", "Name2", "Name3", "Name4"].iter().zip(&address.names) {
-            self.xml.leaf(name, value);
-        }
-        self.xml.leaf("Street", &address.street);
-        self.xml.leaf("PCode", &address.postcode);
-        self.xml.leaf("City", &address.town);
-        if let Some(country) = &address.country {
-            self.xml.leaf("Country", country);
-        }
-        self.xml.close("Address");
         Ok(())
     }
 
@@ -257,8 +230,7 @@ impl Writer<'_> {
         AROUND.iter().for_each(|name| self.xml.open(name, &[]));
         for gap in gaps {
             self.xml.open("TextComplement", &[("MarkLbl", &gap.mark.to_string()), ("Kind", "Bidder")]);
-            let lines = gap.value.lines().map(|line| format!("<p><span>{}</span></p>", escaped(line)));
-            let _ = writeln!(self.xml.text, "<ComplBody>{}</ComplBody>", lines.collect::<String>());
+            self.xml.lines("ComplBody", &gap.value);
             self.xml.close("TextComplement");
         }
         AROUND.iter().rev().for_each(|name| self.xml.close(name));
@@ -296,42 +268,21 @@ fn amount(money: Money) -> Result<String> {
     if money.raw().unsigned_abs() > MAX_AMOUNT { Err(Error::TotalTooLarge) } else { Ok(money.to_string()) }
 }
 
-/// XML with one element per line.
-#[derive(Default)]
-struct Xml {
-    text: String,
-}
-
-impl Xml {
-    fn open(&mut self, name: &str, attributes: &[(&str, &str)]) {
-        let _ = write!(self.text, "<{name}");
-        for (key, value) in attributes {
-            let _ = write!(self.text, " {key}=\"{}\"", escaped(value));
-        }
-        self.text.push_str(">\n");
+/// GAEB wants street and town apart, while people write lines as on an envelope.
+pub fn address(xml: &mut Xml, company: &Company) -> Result<()> {
+    let address = parts_of_address(company).ok_or(GaebError::Address)?;
+    xml.open("Address", &[]);
+    for (name, value) in ["Name1", "Name2", "Name3", "Name4"].iter().zip(&address.names) {
+        xml.leaf(name, value);
     }
-
-    fn close(&mut self, name: &str) {
-        let _ = writeln!(self.text, "</{name}>");
+    xml.leaf("Street", &address.street);
+    xml.leaf("PCode", &address.postcode);
+    xml.leaf("City", &address.town);
+    if let Some(country) = &address.country {
+        xml.leaf("Country", country);
     }
-
-    fn leaf(&mut self, name: &str, value: &str) {
-        let _ = writeln!(self.text, "<{name}>{}</{name}>", escaped(value));
-    }
-
-    /// Takes over simple elements that have a content.
-    fn copy(&mut self, from: Node<'_, '_>, names: &[&str]) {
-        for name in names {
-            let value = line(from, name);
-            if !value.is_empty() {
-                self.leaf(name, &value);
-            }
-        }
-    }
-}
-
-fn escaped(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    xml.close("Address");
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]

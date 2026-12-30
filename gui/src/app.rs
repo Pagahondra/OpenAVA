@@ -19,7 +19,7 @@ use crate::boq_view::{self, BoqView};
 use crate::catalog_view::{self, CatalogView};
 use crate::dialogs::{Answer, Dialog, OpenDialog};
 use crate::fields::{Drafts, EntryField, Field, ItemField};
-use crate::files::{self, Chooser, Request};
+use crate::files::{self, Chooser, FileKind, Request};
 use crate::widgets::{self, PADDING};
 use crate::{texts, theme};
 
@@ -60,6 +60,8 @@ pub enum Action {
     Ask(Box<Dialog>),
     Company,
     Offer(BoqId),
+    /// Saves an LV of one's own as X83.
+    ExportTender(BoqId),
     /// Asks for a client's GAEB file.
     Import,
 }
@@ -342,6 +344,15 @@ impl App {
             Action::Offer(boq) => {
                 self.saved = None;
                 self.dialog = Some(OpenDialog::new(Dialog::offer(&self.store, boq, self.lang)?, &self.store)?);
+                return Ok(());
+            }
+            Action::ExportTender(boq) => {
+                self.saved = None;
+                self.notice = None;
+                self.file = gaeb::tender_x83(&self.store, boq)?;
+                let Boq { name, title, .. } = self.store.boq(boq)?;
+                let name = files::name(&format!("{name} {title}"), FileKind::X83);
+                self.request = Some(Request::Save(FileKind::X83, name));
                 return Ok(());
             }
             Action::Ask(dialog) => {

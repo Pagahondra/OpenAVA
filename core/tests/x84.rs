@@ -1,18 +1,16 @@
 //! The offer as X84. All tenders are invented.
 //!
-//! With `OPENAVA_GAEB_SCHEMAS=<folder>`, filled by `scripts/gaeb-schemas.sh`, every file is also
-//! checked with `xmllint` against the official schemas. The Linux runner does so.
+//! Every file is also checked against the official schemas, see `schema/mod.rs`.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
+mod schema;
 mod tender;
-
-use std::path::PathBuf;
-use std::process::Command;
 
 use openava_core::gaeb::{self, GaebError, offer_x84};
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::*;
+use schema::{checked, valid};
 use tender::{TENDER, around, item, surcharge};
 
 fn company() -> Company {
@@ -44,25 +42,6 @@ fn exported(store: &Store, id: BoqId, name: &str) -> String {
     let file = String::from_utf8(offer_x84(store, id).unwrap()).unwrap();
     valid(&file, "84", name);
     file
-}
-
-fn valid(xml: &str, phase: &str, name: &str) {
-    if let Some(Err(faults)) = checked(xml, phase, name) {
-        panic!("{name}: {faults}");
-    }
-}
-
-/// What `xmllint` says, or nothing without the schemas.
-fn checked(xml: &str, phase: &str, name: &str) -> Option<std::result::Result<(), String>> {
-    let schemas = std::env::var_os("OPENAVA_GAEB_SCHEMAS").map(PathBuf::from)?;
-    let (version, date) = if xml.contains("<Version>3.2<") { ("3.2", "2013-10") } else { ("3.3", "2021-05") };
-    let schema = schemas.join(version).join(format!("GAEB_DA_XML_{phase}_{version}_{date}.xsd"));
-    let path = std::env::temp_dir().join(format!("openava-{}-{name}.x{phase}", std::process::id()));
-    std::fs::write(&path, xml).unwrap();
-    let result = Command::new("xmllint").arg("--noout").arg("--schema").args([&schema, &path]).output().unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let faults = String::from_utf8_lossy(&result.stderr).into_owned();
-    Some(if result.status.success() { Ok(()) } else { Err(faults) })
 }
 
 fn part<'a>(xml: &'a str, from: &str, to: &str) -> &'a str {

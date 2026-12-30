@@ -58,13 +58,13 @@ and GAEB files from other AVA programs have not been tried so far.
 | Area | What you can do |
 |---|---|
 | **LV** | Lose, Titel and positions, edited in a table; Alternativ- and Bedarfspositionen; DIN 276 cost groups |
-| **GAEB** | Reads tenders in GAEB DA XML 3.2 and 3.3 (X81 to X83), answers them as X84 |
+| **GAEB** | Reads tenders in GAEB DA XML 3.2 and 3.3 (X81 to X83), answers them as X84; saves your own LVs as X83 without prices |
 | **Prices** | Sums per Titel, VAT, Zuschlagspositionen of a tender in percent |
 | **Offer** | PDF with letterhead, logo, texts, sums and page numbers |
 | **Catalogue** | Texts with placeholders such as `{Dicke}`, dated prices |
 | **Checks** | Missing prices, texts and bidder's details, with a click to the position |
 
-Next up are GAEB export of your own LVs, a backup, and packages for Windows, Linux and macOS. The order is in the [roadmap](ROADMAP.md).
+Next up are a backup and packages for Windows, Linux and macOS. The order is in the [roadmap](ROADMAP.md).
 
 ## Try it
 

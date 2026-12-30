@@ -41,7 +41,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] **Zuschlagspositionen** in a tender: the bidder names the percentage, the amount follows from the positions
       it applies to
 - [x] **GAEB offer** (X84) in the structure and version of the client's file, checked against the official schemas
-- [ ] **GAEB export** of an LV of one's own (X83)
+- [x] **GAEB export** of an LV of one's own (X83), without prices, for example for subcontractors
 - [x] **A README worth looking at**, with pictures of the program
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag

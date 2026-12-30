@@ -47,6 +47,7 @@ fn a_large_lv() {
     assert_eq!(tree.items().len(), 5_000);
     assert_eq!(tree.sums().net.to_de(), "30.000,00");
     timed("checking them", Duration::from_secs(3), || store.check_boq(boq).unwrap());
+    timed("exporting them", Duration::from_secs(5), || gaeb::tender_x83(&store, boq).unwrap());
     let id = tree.items()[0].item.id;
     timed("changing one 100 times", Duration::from_secs(3), || {
         for n in 0..100 {

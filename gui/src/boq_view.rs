@@ -244,6 +244,11 @@ fn toolbar(ui: &mut Ui, open: &OpenBoq, view: &BoqView, scene: &mut Scene<'_>) {
             };
             scene.actions.extend(dialog.map(Action::ask));
         }
+        ui.separator();
+        let export = ui.button(texts::EXPORT_TENDER.get(lang)).on_hover_text(texts::EXPORT_TENDER_TIP.get(lang));
+        if export.clicked() {
+            scene.actions.push(Action::ExportTender(tree.boq.id));
+        }
     });
 }
 
