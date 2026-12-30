@@ -47,6 +47,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Scripts and workflows
+        run: |
+          shellcheck scripts/*.sh .githooks/*
+          curl -sSfL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz" | sha256sum -c -
+          tar xzf actionlint.tar.gz -C "$RUNNER_TEMP" actionlint && rm actionlint.tar.gz
+          "$RUNNER_TEMP/actionlint" -color
       - run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
       # Only main saves the cache; pull requests reuse it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

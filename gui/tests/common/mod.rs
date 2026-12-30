@@ -245,3 +245,25 @@ pub fn crowded() -> Store {
     store.add_catalog_entry(&text, Some(&new)).unwrap();
     store
 }
+
+/// 3,000 positions with long texts, as in a large tender.
+pub fn huge() -> Store {
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.create_project("Musterhaus", "").unwrap();
+    let boq = store.create_boq(project.id, &NewBoq::new("LV 01", "Gesamtes Bauvorhaben")).unwrap();
+    for _ in 0..20 {
+        let title = store.add_section(boq.id, None, SectionKind::Title, None, "Gewerk").unwrap().id;
+        for _ in 0..150 {
+            let new = NewItem {
+                short_text: "Wand aus Mauerwerk herstellen".into(),
+                long_text: "Mauerwerk nach Plan herstellen. ".repeat(25),
+                quantity: quantity("12,5"),
+                unit: "m²".into(),
+                unit_price: Some(price("96,30")),
+                ..NewItem::default()
+            };
+            store.add_item(title, &new).unwrap();
+        }
+    }
+    store
+}

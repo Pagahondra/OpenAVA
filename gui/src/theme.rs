@@ -50,7 +50,7 @@ const DARK: Palette = Palette {
     control: rgb(0x2F_3936),
     border: rgb(0x3C_4743),
     text: rgb(0xE4_EAE7),
-    muted: rgb(0x9F_ACA6),
+    muted: rgb(0xA8_B5AF),
     accent: rgb(0x5C_C2AE),
     accent_tint: rgb(0x1F_463F),
     on_accent: rgb(0x0C_1F1B),
@@ -115,4 +115,52 @@ fn visuals(mut v: Visuals, p: &Palette) -> Visuals {
     v.window_shadow = Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(60) };
     v.popup_shadow = Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(40) };
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contrast as WCAG defines it, from 1 to 21.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let linear = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b()) + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn all_writing_is_readable_on_what_it_stands_on() {
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+        for (theme, p) in [("light", &LIGHT), ("dark", &DARK)] {
+            let pairs = [
+                ("text on desk", p.text, p.desk),
+                ("text on sheet", p.text, p.sheet),
+                ("text on band", p.text, p.band),
+                ("text on light band", p.text, p.band_light),
+                ("text on control", p.text, p.control),
+                ("text on selection", p.text, p.accent_tint),
+                ("muted on desk", p.muted, p.desk),
+                ("muted on sheet", p.muted, p.sheet),
+                ("muted on selection", p.muted, p.accent_tint),
+                ("accent on sheet", p.accent, p.sheet),
+                ("accent on selection", p.accent, p.accent_tint),
+                ("button", p.on_accent, p.accent),
+                ("delete button", p.on_accent, p.error),
+                ("warning on desk", p.warning, p.desk),
+                ("warning on sheet", p.warning, p.sheet),
+                ("error on sheet", p.error, p.sheet),
+                ("error on its tint", p.error, p.error_tint),
+            ];
+            for (what, ink, ground) in pairs {
+                let found = contrast(ink, ground);
+                assert!(found >= 4.5, "{theme}: {what} has {found:.2}, 4.5 is the least");
+            }
+        }
+    }
 }

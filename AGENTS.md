@@ -45,6 +45,8 @@ wait for green CI, merge with a merge commit.
   beside the code are for small, tricky functions such as number parsing.
 - Tests check results a person can verify, such as amounts worked out by hand, not
   whatever the code happens to return.
+- A new function of `Store` is added to `core/tests/hostile.rs`, which feeds it everything
+  that could break it. Whatever has to cope with large LVs is added to the `speed.rs` tests.
 - A new view or dialog is added to `gui/tests/layout.rs`, which finds overlapping writing.
   Render it with `gui/tests/pictures.rs` and look at it before finishing.
 - Exports are checked against their official format, not only against our own reader.

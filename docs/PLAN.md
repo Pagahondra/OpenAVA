@@ -60,6 +60,25 @@ stable and the C dependency is gone.
   size and language. New views and dialogs are added there.
 - `gui/tests/pictures.rs` renders the window to pictures, for looking at a change.
 
+### Tests
+
+The kinds of tests follow BIMCraft, as far as they apply here.
+
+| Question | Where |
+|---|---|
+| Does it calculate and store correctly? | `core/tests/` by topic, amounts worked out by hand |
+| Does a second, separate calculation agree after thousands of random edits? | `core/tests/hostile.rs` |
+| Does anything panic or store nonsense, whatever is put in? | `core/tests/hostile.rs` |
+| Does it stay quick with thousands of positions? | `speed.rs` in `core/tests/` and `gui/tests/` |
+| Can a person work with the window? | `gui/tests/window.rs` |
+| Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
+| Can private data slip through? | `scripts/test-private-data-check.sh` |
+| Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
+
+Still to come with the step they belong to: exports checked against the official GAEB
+schema (as BIMCraft has its IFC files checked by IfcOpenShell), a limit on the memory that an
+imported file may take, and the MCP server fed with hostile calls.
+
 ## Working with AI
 
 The assistant drafts, a person decides. An LV has contractual weight, so nobody
