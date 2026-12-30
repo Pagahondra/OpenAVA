@@ -11,8 +11,8 @@ when it is merged to `main` with its tests.
 
 Projects, LVs with Lose, Titel and positions, exact prices with VAT, a catalogue of texts with dated
 prices, DIN 276 cost groups, checks and the offer as a PDF work, in a native window in German and
-English. A tender in GAEB DA XML can be read, priced and answered with a GAEB file. There are no packages to
-install yet.
+English. A tender in GAEB DA XML can be read, priced and answered with a GAEB file. There are packages for
+Windows, macOS and Linux.
 
 ## 2. How the order was chosen
 
