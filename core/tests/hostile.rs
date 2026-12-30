@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 mod tender;
 
+use openava_core::gaeb::GaebError;
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::pdf::offer_pdf;
@@ -101,6 +102,14 @@ fn assert_sound(store: &Store) {
             }
             if can_offer {
                 offer_pdf(store, boq.id, Lang::De).unwrap();
+            }
+            // An address without a town or an enormous sum is refused, everything else gives sound XML.
+            match gaeb::offer_x84(store, boq.id) {
+                Ok(file) => assert!(roxmltree::Document::parse(std::str::from_utf8(&file).unwrap()).is_ok()),
+                Err(error) => {
+                    let known = matches!(error, Error::Gaeb(GaebError::Address | GaebError::NotFromTender));
+                    assert!(known || matches!(error, Error::CompanyMissing | Error::TotalTooLarge), "{error}");
+                }
             }
             for finding in store.check_boq(boq.id).unwrap() {
                 assert!(LANGS.iter().all(|&lang| !finding.message(lang).is_empty()));
@@ -221,6 +230,8 @@ fn hostile_texts_in_every_function() {
 fn hostile_numbers_and_ids() {
     let mut store = Store::open_in_memory().unwrap();
     let ids = filled(&mut store);
+    let address = "Beispielweg 1\n12345 Musterstadt".into();
+    store.save_company(&Company { name: "Musterbau".into(), address, ..Company::default() }).unwrap();
     let numbers = [i64::MIN, i64::MIN + 1, -1, 0, 1, 99_999_999_999, 9_999_999_999_999, i64::MAX - 1, i64::MAX];
     for a in numbers {
         for b in numbers {
@@ -234,9 +245,11 @@ fn hostile_numbers_and_ids() {
 
         quiet(store.project(ProjectId(a)));
         quiet(store.boqs(ProjectId(a)));
+        quiet(store.boq(BoqId(a)));
         quiet(store.boq_tree(BoqId(a)));
         quiet(store.offer(BoqId(a), Lang::De));
         quiet(offer_pdf(&store, BoqId(a), Lang::De));
+        quiet(gaeb::offer_x84(&store, BoqId(a)));
         quiet(store.item(ItemId(a)));
         quiet(store.catalog_entry(CatalogEntryId(a)));
         quiet(store.add_section(ids.boq, Some(SectionId(a)), SectionKind::Lot, None, "x"));

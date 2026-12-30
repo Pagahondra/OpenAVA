@@ -11,8 +11,8 @@ when it is merged to `main` with its tests.
 
 Projects, LVs with Lose, Titel and positions, exact prices with VAT, a catalogue of texts with dated
 prices, DIN 276 cost groups, checks and the offer as a PDF work, in a native window in German and
-English. A tender in GAEB DA XML can be read and priced, but not sent back as a file yet, and there are no
-packages to install.
+English. A tender in GAEB DA XML can be read, priced and answered with a GAEB file. There are no packages to
+install yet.
 
 ## 2. How the order was chosen
 
@@ -40,7 +40,9 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] **Bedarfs- and Alternativpositionen**, because tenders contain them: priced, but not part of the sum
 - [x] **Zuschlagspositionen** in a tender: the bidder names the percentage, the amount follows from the positions
       it applies to
-- [ ] **GAEB export**: the priced offer (X84) and an LV of one's own (X83)
+- [x] **GAEB offer** (X84) in the structure and version of the client's file, checked against the official schemas
+- [ ] **GAEB export** of an LV of one's own (X83)
+- [ ] **A README worth looking at**, with pictures of the program
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
 - [ ] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release

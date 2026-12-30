@@ -18,7 +18,7 @@ use openava_core::Store;
 use openava_core::i18n::Lang;
 
 pub use app::App;
-pub use files::{Chooser, Request};
+pub use files::{Chooser, FileKind, Request};
 
 /// Opens the window and returns when it is closed.
 pub fn run(path: &Path) -> eframe::Result {

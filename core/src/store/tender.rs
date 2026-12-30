@@ -74,6 +74,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The client's file as it was received.
+    pub(crate) fn tender_file(&self, id: BoqId) -> Result<Option<Vec<u8>>> {
+        let sql = "SELECT file FROM tenders WHERE boq_id = ?1";
+        Ok(self.conn.query_row(sql, [id], |row| row.get(0)).optional()?)
+    }
+
     /// The gaps in the texts of an LV that the bidder fills in.
     pub fn bidder_texts(&self, id: BoqId) -> Result<HashMap<ItemId, Vec<BidderText>>> {
         let sql = "SELECT item_id, mark, caption, value FROM bidder_texts

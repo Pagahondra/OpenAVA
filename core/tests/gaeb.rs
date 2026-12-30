@@ -362,6 +362,8 @@ fn hostile_files_do_no_harm() {
     };
     let mut read = 0;
     let mut store = Store::open_in_memory().unwrap();
+    let address = "Beispielweg 1\n12345 Musterstadt".into();
+    store.save_company(&Company { name: "Musterbau".into(), address, ..Company::default() }).unwrap();
     for _ in 0..3_000 {
         let mut bytes = TENDER.as_bytes().to_vec();
         match next(3) {
@@ -389,6 +391,8 @@ fn hostile_files_do_no_harm() {
         if let Ok(boq) = store.import_tender(None, &tender) {
             assert_eq!(store.boq_tree(boq.id).unwrap().items().len(), tender.positions());
             store.check_boq(boq.id).unwrap();
+            // Whatever could be read can also be answered.
+            gaeb::offer_x84(&store, boq.id).unwrap();
         }
     }
     assert!(read > 500, "only {read} damaged files could be read, so little was tested");

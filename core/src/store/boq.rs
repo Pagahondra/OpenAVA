@@ -91,6 +91,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn boq(&self, id: BoqId) -> Result<Boq> {
+        boq(&self.conn, id)
+    }
+
     /// The layout of the OZ stays, because the existing numbers depend on it.
     pub fn update_boq(&mut self, id: BoqId, name: &str, title: &str, vat_basis_points: u32) -> Result<Boq> {
         let name = text::required_line(Field::Name, name, 20)?;
@@ -375,7 +379,7 @@ impl Parts {
                     if after_surcharge {
                         marked = Money::ZERO;
                     }
-                    let total = item.total().filter(|_| item.kind.counts()).unwrap_or_default();
+                    let total = item.total().filter(|_| item.counts_in_title()).unwrap_or_default();
                     preceding = preceding.plus(total);
                     if item.marked {
                         marked = marked.plus(total);
@@ -405,7 +409,10 @@ fn listed(conn: &Connection, id: BoqId, items: &HashMap<SectionId, Vec<Item>>) -
     }
     let by_id: HashMap<ItemId, &Item> = items.values().flatten().map(|item| (item.id, item)).collect();
     for (surcharge, target, part) in rows {
-        let Some(target) = by_id.get(&target).filter(|target| target.kind.counts()) else { continue };
+        // A surcharge within an alternative title may refer to positions beside it.
+        let within = by_id.get(&surcharge).is_some_and(|item| item.kind == ItemKind::Alternative);
+        let bears = |target: &&&Item| target.kind.counts() || within && target.counts_in_title();
+        let Some(target) = by_id.get(&target).filter(bears) else { continue };
         // A part so large that its amount does not fit is more than the whole.
         let part = part.zip(target.unit_price).and_then(|(part, price)| Money::total(part, price).ok());
         let amount = part.or_else(|| target.total()).unwrap_or_default();

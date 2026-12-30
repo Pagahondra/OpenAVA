@@ -98,7 +98,7 @@ pub struct App {
     dialog: Option<OpenDialog>,
     /// The last thing that went wrong.
     notice: Option<String>,
-    /// Where the last PDF went.
+    /// Where the last file went.
     saved: Option<String>,
     chooser: Chooser,
     /// A file dialog to be opened.
@@ -106,7 +106,7 @@ pub struct App {
     /// An open file dialog and what it is for.
     waiting: Option<(Receiver<Option<PathBuf>>, Request)>,
     /// To be written once it is known where.
-    pdf: Vec<u8>,
+    file: Vec<u8>,
     data_version: i64,
     last_look: f64,
 }
@@ -130,7 +130,7 @@ impl App {
             chooser: Box::new(files::system_dialog),
             request: None,
             waiting: None,
-            pdf: Vec::new(),
+            file: Vec::new(),
             data_version: 0,
             last_look: 0.0,
         };
@@ -364,14 +364,14 @@ impl App {
             Answer::Open => {}
             Answer::Cancel => self.dialog = None,
             Answer::ChooseLogo => self.request = Some(Request::OpenPicture),
-            answer => match dialog.confirm(&mut self.store, self.lang, answer == Answer::Confirm) {
+            answer => match dialog.confirm(&mut self.store, self.lang, answer) {
                 Err(error) => dialog.error = Some(error.message(self.lang)),
                 Ok(done) => {
                     self.dialog = None;
                     self.notice = None;
-                    if let Some((name, pdf)) = done.pdf {
-                        self.request = Some(Request::SavePdf(name));
-                        self.pdf = pdf;
+                    if let Some((kind, name, file)) = done.file {
+                        self.request = Some(Request::Save(kind, name));
+                        self.file = file;
                     }
                     if let Some(id) = done.entry {
                         self.catalog_view.select(id);
@@ -406,7 +406,7 @@ impl App {
         let Some(path) = path else { return };
         let not_read = |error: std::io::Error| format!("{} {error}", texts::NOT_READ.get(self.lang));
         match request {
-            Request::SavePdf(_) => match files::save_pdf(path, &std::mem::take(&mut self.pdf)) {
+            Request::Save(kind, _) => match files::save(path, kind, &std::mem::take(&mut self.file)) {
                 Ok(path) => self.saved = Some(path.display().to_string()),
                 Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
             },

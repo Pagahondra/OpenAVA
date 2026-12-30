@@ -6,11 +6,16 @@
 mod decode;
 mod read;
 mod text;
+mod write;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::i18n::{Lang, Text};
-use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, SurchargeOn, TenderInfo};
+use crate::model::{Alternatives, BidderText, BoqId, ItemKind, SectionKind, SurchargeOn, TenderInfo};
 use crate::number::Quantity;
+use crate::store::Store;
+
+/// 13 digits, 2 of them decimals; in cents.
+const MAX_AMOUNT: u64 = 9_999_999_999_999;
 
 /// Even LVs with pictures stay far below.
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
@@ -236,6 +241,12 @@ pub enum GaebError {
     },
     BadNumber(String),
     NumberTwice(String),
+    /// Only a client's tender can be answered.
+    NotFromTender,
+    /// The address of the own company does not consist of what GAEB asks for.
+    Address,
+    /// The LV and the client's file do not contain the same.
+    Mismatch,
 }
 
 impl GaebError {
@@ -278,6 +289,29 @@ impl GaebError {
             Self::BadNumber(oz) => {
                 (Text::new("Ungültige oder fehlende Ordnungszahl", "invalid or missing OZ"), oz.as_str())
             }
+            Self::NotFromTender => (
+                Text::new(
+                    "Nur ein LV aus einer Ausschreibung lässt sich als X84 zurückgeben",
+                    "only an LV that came as a tender can be returned as X84",
+                ),
+                "",
+            ),
+            Self::Address => (
+                Text::new(
+                    "Die GAEB-Datei braucht die Anschrift der eigenen Firma mit Straße und darunter Postleitzahl und \
+                     Ort, je Zeile höchstens 40 Zeichen. Bitte unter „Firma“ ergänzen",
+                    "the GAEB file needs the address of your company with the street and below it postcode and town, \
+                     at most 40 characters per line. Please complete it under \"Company\"",
+                ),
+                "",
+            ),
+            Self::Mismatch => (
+                Text::new(
+                    "Das LV passt nicht zur eingelesenen Datei. Bitte die Ausschreibung neu einlesen",
+                    "the LV does not match the imported file. Please import the tender again",
+                ),
+                "",
+            ),
             Self::NumberTwice(oz) => {
                 (Text::new("Diese Ordnungszahl kommt doppelt vor", "this OZ occurs twice"), oz.as_str())
             }
@@ -290,6 +324,25 @@ impl GaebError {
 /// Reads a tender, phases 81 to 83.
 pub fn read(file: &[u8]) -> Result<Tender> {
     read::tender(file)
+}
+
+/// The priced offer for a client's tender as X84, in the version of the client's file.
+pub fn offer_x84(store: &Store, id: BoqId) -> Result<Vec<u8>> {
+    let tree = store.boq_tree(id)?;
+    let file = store.tender_file(id)?.ok_or(GaebError::NotFromTender)?;
+    let company = store.company()?;
+    if company.name.is_empty() {
+        return Err(Error::CompanyMissing);
+    }
+    let bidder_texts = store.bidder_texts(id)?;
+    let content = write::Content {
+        tree: &tree,
+        bidder_texts: &bidder_texts,
+        company: &company,
+        date: &store.offer(id, Lang::De)?.date,
+        today: &store.today()?,
+    };
+    write::offer(&file, &content)
 }
 
 impl Tender {
