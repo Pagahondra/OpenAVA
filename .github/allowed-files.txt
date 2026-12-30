@@ -1,2 +1,10 @@
 # Files of other types that may be in the repository, each reviewed by a person.
 # <blob hash from `git hash-object <file>`>  <path>
+fc979ce203574977a4ea8adfa0b9229a8d9b50e4  docs/images/catalogue.png
+66e7ee97454693278ec72747070baccdec1bc7d2  docs/images/icon.svg
+0fae1c26a61954268d219b2d31d556ab8e1d5ca3  docs/images/import.png
+5dfc20a8acbeefc717bb5dbbf93377c4e7fbc667  docs/images/lv-dark.png
+242bfc3d2ad1c249bb6f47cb9cf111d18059f074  docs/images/lv.png
+40bb21392aafab2abb2895a2aa8dbfbfd11e1eec  docs/images/offer.png
+ff2134ef4e625a431400c8db63e5f4044855bb47  docs/images/pdf.png
+8b807750ee99b58adf4f0cafb32f84d135f59aec  docs/images/tender.png

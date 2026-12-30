@@ -42,7 +42,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
       it applies to
 - [x] **GAEB offer** (X84) in the structure and version of the client's file, checked against the official schemas
 - [ ] **GAEB export** of an LV of one's own (X83)
-- [ ] **A README worth looking at**, with pictures of the program
+- [x] **A README worth looking at**, with pictures of the program
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
 - [ ] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release
@@ -121,5 +121,5 @@ types plus markups equals the offer to the cent.
 
 ## 6. Suggestions
 
-Wishes are collected as [issues](https://github.com/Pagahondra/openava/issues). They appear here once they have
+Wishes are collected as [issues](https://github.com/Pagahondra/OpenAVA/issues). They appear here once they have
 a release. Never attach real tenders, offers or client data.
