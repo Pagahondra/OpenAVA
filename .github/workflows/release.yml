@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Half the time for a pull request. What gets published is always built in full, and by hand as well.
+  CARGO_PROFILE_RELEASE_LTO: ${{ github.event_name == 'pull_request' && 'off' || 'thin' }}
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

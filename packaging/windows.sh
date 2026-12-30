@@ -41,7 +41,6 @@ cat > "$WORK/openava.wxs" <<END
     <Property Id="ARPPRODUCTICON" Value="openava.ico" />
     <Property Id="ARPURLINFOABOUT" Value="$HOMEPAGE" />
     <Property Id="ARPHELPLINK" Value="$HOMEPAGE/issues" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
     <!-- A new version goes where the one before was put. -->
     <Property Id="INSTALLFOLDER" Secure="yes">
