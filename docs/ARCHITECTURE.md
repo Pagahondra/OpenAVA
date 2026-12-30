@@ -89,6 +89,8 @@ stable and the C dependency is gone.
   the client's, because the client's program finds the prices by them; texts are not repeated, except what the
   bidder has filled in. A position without a price is marked `NotOffered`, a price of 0 is a price. The sum is
   added up along the client's structure and compared with that of the LV; if they differ, no file is written.
+- **The X83** (`own.rs`) of an LV of one's own is written from the database, always in version 3.3. It has the cost
+  groups as a catalogue, but no prices. A client's LV is not exported this way; others should get the client's file.
 - Order comes from the file (`rank`), not from the numbers, because those need not have leading zeros.
 - Files come from strangers: size, number of nodes and depth are limited, and DTDs with their entities are refused.
 
@@ -107,7 +109,7 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Is the PDF valid? | CI: `qpdf` for the structure, veraPDF for PDF/A-2b |
 | Can an older file still be opened? | `core/tests/files.rs` |
 | Is a tender read completely, and are harmful or damaged files refused? | `core/tests/gaeb.rs`, invented files valid against the official schemas |
-| Does the client get a correct GAEB file back? | `core/tests/x84.rs`; on Linux `xmllint` checks every file against the official schemas, fetched by `scripts/gaeb-schemas.sh` |
+| Are the GAEB files we write correct? | `core/tests/x84.rs` and `x83.rs`, which also reads its files again; on Linux `xmllint` checks every file against the official schemas, fetched by `scripts/gaeb-schemas.sh` |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |

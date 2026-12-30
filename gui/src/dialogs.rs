@@ -485,14 +485,13 @@ impl OpenDialog {
                     ..offer.clone()
                 };
                 let offer = store.save_offer(*boq, &offer)?;
-                let kind = if answer == Answer::Gaeb { FileKind::X84 } else { FileKind::Pdf };
-                if answer != Answer::Store {
-                    let file = match kind {
-                        FileKind::Pdf => offer_pdf(store, *boq, OFFER_LANG)?,
-                        FileKind::X84 => offer_x84(store, *boq)?,
-                    };
-                    done.file = Some((kind, files::name(&format!("Angebot {}", offer.number), kind), file));
-                }
+                let file = match answer {
+                    Answer::Store => None,
+                    Answer::Gaeb => Some((FileKind::X84, offer_x84(store, *boq)?)),
+                    _ => Some((FileKind::Pdf, offer_pdf(store, *boq, OFFER_LANG)?)),
+                };
+                done.file =
+                    file.map(|(kind, file)| (kind, files::name(&format!("Angebot {}", offer.number), kind), file));
             }
             Dialog::Import { tender, project, .. } => done.boq = Some(store.import_tender(*project, tender)?.id),
             Dialog::FromCatalog(insertion) => done.item = insertion.insert(store, lang)?,

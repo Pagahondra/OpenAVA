@@ -46,7 +46,7 @@ A file of another type that really belongs here, such as a font or an icon, is
 listed with its hash in `.github/allowed-files.txt` after a person has looked at it.
 
 The pictures of the README are such files. `scripts/readme-pictures.sh` renders them from invented data
-into `docs/images`; never take a screenshot of real work instead. When a view on them changes, run it again,
+into `docs/images`; never take a screenshot of real work instead. Before a release, if a view on them has changed, run it again,
 have the maintainer look at the pictures, and replace their hashes (`git hash-object docs/images/*`).
 
 **If something leaks anyway:** make the repository private at once, then remove the

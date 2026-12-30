@@ -159,6 +159,10 @@ texts! {
     FAULTS: "Vor dem Versenden noch zu klären:", "To be settled before sending:";
     MORE_FAULTS: "weitere, siehe Prüfung", "more, see the check";
     SAVE_GAEB: "GAEB speichern …", "Save GAEB …";
+    EXPORT_TENDER: "Als GAEB speichern …", "Save as GAEB …";
+    EXPORT_TENDER_TIP: "Das LV ohne Preise als Ausschreibung (X83), zum Beispiel für Nachunternehmer",
+        "The LV without prices as a tender (X83), for example for subcontractors";
+    GAEB_TENDER: "GAEB-Ausschreibung", "GAEB tender";
     GAEB_OFFER: "GAEB-Angebot", "GAEB offer";
     SAVE_PDF: "PDF speichern …", "Save PDF …";
     SAVED: "Gespeichert:", "Saved:";

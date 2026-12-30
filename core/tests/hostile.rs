@@ -111,6 +111,12 @@ fn assert_sound(store: &Store) {
                     assert!(known || matches!(error, Error::CompanyMissing | Error::TotalTooLarge), "{error}");
                 }
             }
+            match gaeb::tender_x83(store, boq.id) {
+                Ok(file) => assert!(roxmltree::Document::parse(std::str::from_utf8(&file).unwrap()).is_ok()),
+                Err(error) => {
+                    assert!(matches!(error, Error::Gaeb(GaebError::Address | GaebError::FromTender)), "{error}");
+                }
+            }
             for finding in store.check_boq(boq.id).unwrap() {
                 assert!(LANGS.iter().all(|&lang| !finding.message(lang).is_empty()));
             }
@@ -250,6 +256,7 @@ fn hostile_numbers_and_ids() {
         quiet(store.offer(BoqId(a), Lang::De));
         quiet(offer_pdf(&store, BoqId(a), Lang::De));
         quiet(gaeb::offer_x84(&store, BoqId(a)));
+        quiet(gaeb::tender_x83(&store, BoqId(a)));
         quiet(store.item(ItemId(a)));
         quiet(store.catalog_entry(CatalogEntryId(a)));
         quiet(store.add_section(ids.boq, Some(SectionId(a)), SectionKind::Lot, None, "x"));

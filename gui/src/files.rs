@@ -20,6 +20,8 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
     Pdf,
+    /// An LV of one's own without prices, in GAEB DA XML.
+    X83,
     /// The offer in GAEB DA XML.
     X84,
 }
@@ -29,6 +31,7 @@ impl FileKind {
     pub const fn ending(self) -> &'static str {
         match self {
             Self::Pdf => "pdf",
+            Self::X83 => "X83",
             Self::X84 => "X84",
         }
     }
@@ -47,6 +50,7 @@ pub fn system_dialog(request: &Request, lang: Lang, window: &eframe::Frame) -> R
         Request::Save(kind, name) => {
             let (label, endings) = match kind {
                 FileKind::Pdf => ("PDF", vec!["pdf"]),
+                FileKind::X83 => (texts::GAEB_TENDER.get(lang), vec!["X83", "x83"]),
                 FileKind::X84 => (texts::GAEB_OFFER.get(lang), vec!["X84", "x84"]),
             };
             let answer = dialog.add_filter(label, &endings).set_file_name(name).save_file();

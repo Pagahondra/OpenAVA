@@ -572,6 +572,36 @@ fn a_tender_is_answered_with_a_gaeb_file() {
 }
 
 #[test]
+fn an_lv_of_ones_own_is_saved_as_a_tender() {
+    let mut store = small();
+    store.save_company(&Company { address: "Musterstadt".into(), ..company() }).unwrap();
+    let mut w = window(store);
+    let path = temporary("own");
+    let asked = choose(&mut w, Some(path.clone()));
+    press(&mut w, "Als GAEB speichern …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die GAEB-Datei braucht die Anschrift")));
+    assert!(asked.borrow().is_empty());
+    press(&mut w, "Firma");
+    write(&mut w, "Anschrift", "Beispielweg 1\n12345 Musterstadt");
+    press(&mut w, "Speichern");
+
+    // What is still being typed belongs into the file.
+    write(&mut w, "Kurztext 01.0010", "Wand 30 cm");
+    press(&mut w, "Als GAEB speichern …");
+    assert_eq!(*asked.borrow(), [Request::Save(FileKind::X83, "LV 01 Rohbau.X83".into())]);
+    let written = path.with_extension("X83");
+    let xml = std::fs::read_to_string(&written).unwrap();
+    std::fs::remove_file(&written).unwrap();
+    assert!(xml.contains("<DP>83</DP>") && xml.contains("Wand 30 cm") && !xml.contains("<UP>"));
+    w.get_by_label(&format!("Gespeichert: {}", written.display()));
+
+    // A client's LV is not ours to send out.
+    open_tender(&mut w, "theirs.x83", tender::TENDER);
+    press(&mut w, "Einlesen");
+    assert!(w.query_by_role_and_label(Role::Button, "Als GAEB speichern …").is_none());
+}
+
+#[test]
 fn a_tender_goes_into_an_existing_project_or_nowhere() {
     let mut w = window(small());
     open_tender(&mut w, "existing.x83", tender::TENDER);
