@@ -13,15 +13,31 @@ Freie AVA-Software für Betriebe, die Ausschreibungen bepreisen und Angebote sch
 [![License: MIT or Apache 2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-0b6a5b)](#license)
 [![Rust](https://img.shields.io/badge/built%20with-Rust-0b6a5b)](https://www.rust-lang.org)
 [![GAEB DA XML 3.2 and 3.3](https://img.shields.io/badge/GAEB%20DA%20XML-3.2%20%7C%203.3-0b6a5b)](#what-works-today)
+[![Release](https://img.shields.io/github/v/release/Pagahondra/OpenAVA?label=release&color=0b6a5b)](https://github.com/Pagahondra/OpenAVA/releases/latest)
 [![Status: early development](https://img.shields.io/badge/status-early%20development-b26a00)](ROADMAP.md)
 
 <img src="docs/images/lv.png" width="100%" alt="An LV with Titel and positions, the selected position on the right and the sums below">
 
 *An LV in OpenAVA. All data in the pictures is invented.*
 
-[Pictures](#pictures) · [Why OpenAVA](#why-openava) · [What works today](#what-works-today) · [Try it](#try-it) · [Languages](#languages) · [Contribute](#contribute) · [Roadmap](ROADMAP.md)
+[Install](#install) · [Pictures](#pictures) · [Why OpenAVA](#why-openava) · [What works today](#what-works-today) · [Build it](#build-it) · [Languages](#languages) · [Contribute](#contribute) · [Roadmap](ROADMAP.md)
 
 </div>
+
+## Install
+
+| System | How |
+|---|---|
+| **Windows** 10 and 11 | `…-windows-x64.msi` from the [latest release](https://github.com/Pagahondra/OpenAVA/releases/latest). Where you may not install programs, unpack `…-portable.zip` and start `openava.exe`. |
+| **macOS** 11 or later | `…-macos-universal.dmg` from the [latest release](https://github.com/Pagahondra/OpenAVA/releases/latest), then drag OpenAVA to the applications. |
+| **Linux** | [Install the Flatpak](https://pagahondra.github.io/OpenAVA/), which your software centre keeps up to date. The release also has `.deb`, `.rpm`, `.AppImage`, an Arch package and an archive. |
+
+Windows and macOS warn before the first start, because the files are not signed with a bought certificate. On Windows choose
+*Weitere Informationen* and *Trotzdem ausführen*; on macOS allow OpenAVA under *Systemeinstellungen*, *Datenschutz &
+Sicherheit*. `SHA256SUMS` in every release holds the checksums.
+
+Everything you enter is kept in one file on your computer. Removing or updating OpenAVA leaves it alone. The Flatpak has a file
+of its own; to move from another package, use *Daten*, *Sicherung speichern* and *wiederherstellen*.
 
 ## Pictures
 
@@ -52,8 +68,8 @@ Freie AVA-Software für Betriebe, die Ausschreibungen bepreisen und Angebote sch
 
 ## What works today
 
-OpenAVA is in **early development**. You can answer a tender or write an offer of your own, but there are no packages to install yet,
-and GAEB files from other AVA programs have not been tried so far.
+OpenAVA is in **early development**. You can answer a tender or write an offer of your own, but
+GAEB files from other AVA programs have not been tried so far. Please compare the sums before you send an offer.
 
 | Area | What you can do |
 |---|---|
@@ -65,9 +81,9 @@ and GAEB files from other AVA programs have not been tried so far.
 | **Backup** | All data in one file, and back; a copy is kept before a new version changes the format |
 | **Checks** | Missing prices, texts and bidder's details, with a click to the position |
 
-Next up are packages for Windows, Linux and macOS. The order is in the [roadmap](ROADMAP.md).
+Next up is the assistant, whose proposals you approve one by one. The order is in the [roadmap](ROADMAP.md).
 
-## Try it
+## Build it
 
 With [Rust](https://rustup.rs) installed:
 

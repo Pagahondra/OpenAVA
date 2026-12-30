@@ -201,7 +201,9 @@ fn a_backup_brings_everything_back() {
     assert_ne!(other.data_version().unwrap(), seen);
 
     // What was there before is put aside, each time in a file of its own.
-    assert_eq!(kept.parent().unwrap(), folder.0.join("Sicherungen"));
+    // On macOS the temporary folder is a link, and the store names the folder behind it.
+    let real = |path: &Path| path.canonicalize().unwrap();
+    assert_eq!(real(kept.parent().unwrap()), real(&folder.0.join("Sicherungen")));
     assert!(kept.to_str().unwrap().ends_with("vor dem Wiederherstellen.openava"), "{kept:?}");
     assert_eq!(contents(&Store::read_backup(&kept).unwrap()), after);
     let second = store.restore(&read).unwrap().unwrap();
