@@ -10,7 +10,7 @@ git init -q --bare "$work/remote.git"
 git init -q -b main "$work/repo"
 cd "$work/repo"
 mkdir .github scripts
-cp -r "$source/.githooks" .
+cp -R "$source/.githooks" .
 cp "$source/scripts/check-private-data.sh" scripts/ # not this file: it contains the names below
 cp "$source/.github/allowed-files.txt" .github/
 printf '# comment\n\n  Musterfrau Bau  \nLindenstraße 7\n' > "$work/terms"
@@ -90,6 +90,14 @@ file refused "name with a hyphen" a.md 'x Musterfrau-Bau y'
 file refused "street with umlauts" a.md 'lindenstraße 7'
 file refused "name as file name" musterfrau_bau.md 'x'
 file accepted "part of a name" a.md 'Muster Bau'
+
+# Findings in a long file. A search that stops at the first hit must not make the check blind
+# (it did: the program feeding it was cut off, and that counted as "nothing found").
+many() { seq 9000 | sed "s|.*|$1|"; }
+file refused "many addresses" a.md "$(many 'max&@''firma-xy.de')"
+file refused "many IBANs" a.md "$(seq 100000000 100008000 | sed 's|.*|DE12''50010517&0|; s|$|0|')"
+file refused "many home directories" a.md "$(many '/home/''erika&/offers')"
+file refused "name at the start of a long file" a.md "$(echo 'Musterfrau Bau'; many 'a long line of harmless text')"
 
 # main and the history
 git switch -q main
