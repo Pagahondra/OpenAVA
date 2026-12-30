@@ -9,7 +9,7 @@ mod text;
 
 use crate::error::Result;
 use crate::i18n::{Lang, Text};
-use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, TenderInfo};
+use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, SurchargeOn, TenderInfo};
 use crate::number::Quantity;
 
 /// Even LVs with pictures stay far below.
@@ -59,6 +59,17 @@ pub(crate) struct TenderItem {
     pub kind: ItemKind,
     pub alternatives: Option<Alternatives>,
     pub bidder_texts: Vec<BidderText>,
+    /// The ID in the file, which a surcharge refers to.
+    pub id: String,
+    pub surcharge: Option<TenderSurcharge>,
+    pub marked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TenderSurcharge {
+    pub on: SurchargeOn,
+    /// IDs of positions, maybe with a part of their quantity.
+    pub listed: Vec<(String, Option<Quantity>)>,
 }
 
 /// Something in the file that a person should know about, because OpenAVA shows it differently or not at all.
@@ -157,8 +168,8 @@ impl NoticeCode {
                 "a picture or attachment in the text is not shown",
             ),
             Self::Surcharge => Text::new(
-                "Zuschlagsposition: kann noch nicht bepreist werden",
-                "Zuschlagsposition: cannot be priced yet",
+                "Zuschlagsposition: Ihr Bezug ist nicht vollständig lesbar, bitte den Betrag prüfen",
+                "Zuschlagsposition: what it applies to is not fully readable, please check the amount",
             ),
             Self::PriceBreakdown => Text::new(
                 "Eine Aufgliederung der Einheitspreise ist verlangt, Positionen",
@@ -218,6 +229,11 @@ pub enum GaebError {
         oz: String,
         text: String,
     },
+    /// A Zuschlagsposition of a kind that does not exist.
+    Surcharge {
+        oz: String,
+        text: String,
+    },
     BadNumber(String),
     NumberTwice(String),
 }
@@ -251,6 +267,12 @@ impl GaebError {
                 return match lang {
                     Lang::De => format!("Position {oz}: Mit der Menge „{text}“ kann OpenAVA nicht rechnen"),
                     Lang::En => format!("item {oz}: OpenAVA cannot calculate with the quantity {text:?}"),
+                };
+            }
+            Self::Surcharge { oz, text } => {
+                return match lang {
+                    Lang::De => format!("Position {oz}: Die Art des Zuschlags „{text}“ ist unbekannt"),
+                    Lang::En => format!("item {oz}: unknown kind of surcharge {text:?}"),
                 };
             }
             Self::BadNumber(oz) => {

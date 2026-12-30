@@ -104,6 +104,9 @@ pub fn open_tender(window: &mut Window, name: &str, xml: &str) {
 pub fn crowded_tender() -> String {
     let long = "Außenwandbekleidungen und Innenwandanstriche, ".repeat(12);
     let items: String = (1..60).map(|n| tender::item(&format!("{n:04}"), "99999999.999", &long)).collect();
+    // The second row, so that it is on screen.
+    let surcharge = tender::surcharge("0100", "AllInCat", &[]).replace("Zuschlag<", &format!("{long}<"));
+    let items = items.replacen(r#"<Item ID="I0002""#, &format!(r#"{surcharge}<Item ID="I0002""#), 1);
     let more = format!(
         r#"<BoQCtgy ID="X" RNoPart="04"><LblTx><span>{long}</span></LblTx><BoQBody><Itemlist>{}</Itemlist></BoQBody></BoQCtgy>"#,
         items.replace("<QU>m</QU>", "<QU>Kubikmeter</QU>")

@@ -4,11 +4,11 @@
 mod tender;
 
 use openava_core::check::Code;
-use openava_core::gaeb::{self, GaebError, NoticeCode};
+use openava_core::gaeb::{self, GaebError, Notice, NoticeCode};
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::*;
-use tender::{TENDER, around, item};
+use tender::{TENDER, around, item, surcharge};
 
 fn imported(xml: &str) -> (Store, BoqTree) {
     let mut store = Store::open_in_memory().unwrap();
@@ -62,7 +62,8 @@ fn a_tender_arrives_complete_and_in_order() {
             "01.01.0030 Einbauteile",
             "02 Baustelleneinrichtung",
             "02.0010 Baustelle einrichten",
-            "- Zuschlagsposition 02.0020 Zuschlag für Winterbau",
+            "02.0020 Zuschlag für Winterbau",
+            "02.0030 Zuschlag für Nachtarbeit",
             "- 03 Abbruch: entfällt",
         ]
     );
@@ -95,7 +96,9 @@ fn a_tender_arrives_complete_and_in_order() {
 fn positions_keep_texts_quantities_and_kinds() {
     let (store, tree) = imported(TENDER);
     let items: Vec<_> = tree.items().into_iter().map(|node| &node.item).collect();
-    let [wall, precast, hourly, parts, site] = items.as_slice() else { panic!("{} positions", items.len()) };
+    let [wall, precast, hourly, parts, site, winter, night] = items.as_slice() else {
+        panic!("{} positions", items.len())
+    };
 
     assert_eq!(
         wall.long_text,
@@ -112,6 +115,10 @@ fn positions_keep_texts_quantities_and_kinds() {
     assert_eq!((site.quantity, site.unit.as_str()), (Quantity::parse("1").unwrap(), "psch"), "lump sum");
     assert_eq!(site.long_text, "Baustelle einrichten\nund wieder räumen\n\nUnterbeschreibung 1 (1 St):\nKran");
 
+    assert_eq!(winter.surcharge, Some(Surcharge { on: SurchargeOn::Preceding, percent: None }));
+    assert_eq!(night.surcharge, Some(Surcharge { on: SurchargeOn::Listed, percent: None }));
+    assert_eq!(night.long_text, "Zuschlag auf:\n- Position 01.01.0010, Menge 10,000\n- Position 02.0010");
+
     let gaps = store.bidder_texts(tree.boq.id).unwrap();
     let gap = BidderText { mark: 1, caption: "Fabrikat der Schalung".into(), value: String::new() };
     assert_eq!((gaps.len(), &gaps[&wall.id]), (1, &vec![gap]));
@@ -126,7 +133,6 @@ fn what_cannot_be_shown_is_named() {
     assert_eq!(
         notices,
         [
-            expect(NoticeCode::Surcharge, "02.0020", ""),
             expect(NoticeCode::AreaVoid, "03", ""),
             expect(NoticeCode::PriceBreakdown, "", "1"),
             expect(NoticeCode::OtherVat, "01.01.0030", "7 %"),
@@ -138,6 +144,7 @@ fn what_cannot_be_shown_is_named() {
     assert_eq!(of(Code::QuantityOpen), ["01.01.0030"]);
     assert_eq!(of(Code::BidderTextMissing), ["01.01.0010"]);
     assert_eq!(of(Code::PriceMissing).len(), 5);
+    assert_eq!(of(Code::SurchargeMissing), ["02.0020", "02.0030"]);
     assert_eq!(of(Code::LongTextMissing), [""; 0], "the texts are the client's");
 
     // Pictures, long units, unknown elements and alternative areas.
@@ -190,21 +197,98 @@ fn only_what_the_client_left_open_can_be_changed() {
     assert_eq!(store.boq_tree(boq).unwrap(), tree, "nothing has changed");
 
     // Prices: 125,5 × 100,00 = 12.550,00; the alternative and the hours do not count;
-    // 3 × 10,00 = 30,00; 1 × 500,00 = 500,00.
+    // 3 × 10,00 = 30,00; 1 × 500,00 = 500,00. Surcharges: 5 % of 500,00 = 25,00;
+    // 2,5 % of 10 × 100,00 + 500,00 = 37,50.
     let price = |text: &str| ItemPatch { unit_price: Some(Some(UnitPrice::parse(text).unwrap())), ..patch() };
     for (id, text) in items.iter().zip(["100", "90", "55", "10", "500"]) {
         store.update_item(*id, &price(text)).unwrap();
     }
     store.update_item(items[3], &ItemPatch { quantity: Some(quantity), ..patch() }).unwrap();
     store.fill_in(items[0], 1, " Musterschalung \n").unwrap();
+    for (id, text) in [(items[5], "5"), (items[6], "2.5")] {
+        let percent = Percent::parse_in(text, Lang::En).unwrap();
+        store.update_item(id, &ItemPatch { percent: Some(Some(percent)), ..patch() }).unwrap();
+        locked(store.update_item(id, &price("1")).map(drop));
+        locked(store.update_item(id, &ItemPatch { quantity: Some(quantity), ..patch() }).map(drop));
+    }
+    let percent = ItemPatch { percent: Some(None), ..patch() };
+    assert!(matches!(store.update_item(items[0], &percent), Err(Error::NotFound(Entity::Surcharge))));
     let sums = store.boq_tree(boq).unwrap().sums();
-    assert_eq!((sums.net.to_de().as_str(), sums.unpriced), ("13.080,00", 0));
+    assert_eq!((sums.net.to_de().as_str(), sums.unpriced), ("13.142,50", 0));
     let findings = store.check_boq(boq).unwrap();
     assert!(findings.iter().all(|f| matches!(f.code, Code::Tender(_))), "{findings:?}");
 
     assert!(store.update_item(items[0], &price("1.005")).is_err(), "the client wants two decimals");
     assert!(matches!(store.fill_in(items[0], 2, "x"), Err(Error::NotFound(Entity::BidderText))));
     store.delete_boq(boq).unwrap();
+}
+
+/// The rules are those of the GAEB documentation for `MarkupItem`.
+#[test]
+fn surcharges_apply_to_what_stands_before_them() {
+    let marked =
+        |number: &str, quantity: &str| item(number, quantity, "x").replace("<Qty>", "<MarkupIt>Yes</MarkupIt><Qty>");
+    let first = [
+        marked("0010", "10"),
+        item("0020", "1", "x"),
+        surcharge("0030", "IdentAsMark", &[]),
+        surcharge("0040", "IdentAsMark", &[]),
+        marked("0050", "2"),
+        marked("0060", "1").replace("<MarkupIt>", "<Provis>WithoutTotal</Provis><MarkupIt>"),
+        surcharge("0070", "IdentAsMark", &[]),
+        surcharge("0080", "AllInCat", &[]),
+        item("0090", "1", "after all surcharges"),
+    ];
+    let second = [
+        surcharge("0100", "ListInSubQty", &[("0010", Some("4")), ("0050", None), ("0060", None)]),
+        surcharge("0110", "AllInCat", &[]),
+    ];
+    let title = |number: u8, items: &[String]| {
+        format!(
+            r#"<BoQCtgy ID="C{number}" RNoPart="{number}"><LblTx><p><span>Titel</span></p></LblTx>
+               <BoQBody><Itemlist>{}</Itemlist></BoQBody></BoQCtgy>"#,
+            items.concat()
+        )
+    };
+    let (mut store, tree) = imported(&around(&[title(1, &first), title(2, &second)].concat()));
+    assert_eq!(store.tender_notices(tree.boq.id).unwrap(), []);
+    let fill = [
+        ("1.0010", "3.33", "33,30"),
+        ("1.0020", "100", "100,00"),
+        ("1.0030", "10%", "3,33"), // of 33,30: only what is marked
+        ("1.0040", "20%", "6,66"), // directly behind another one: of 33,30 as well
+        ("1.0050", "50", "100,00"),
+        ("1.0060", "1000", "1.000,00"), // not in the sum, so it bears no surcharge
+        ("1.0070", "5%", "5,00"),       // of 100,00: only since the surcharge before
+        ("1.0080", "1%", "2,33"),       // of 33,30 + 100,00 + 100,00, but not of the surcharges
+        ("1.0090", "7", "7,00"),
+        ("2.0100", "2.5%", "2,83"), // of 4 × 3,33 + 100,00 = 113,32
+        ("2.0110", "50%", "0,00"),  // nothing stands before it in its title
+    ];
+    for (node, (oz, value, _)) in tree.items().into_iter().zip(fill) {
+        assert_eq!(node.oz, oz);
+        let patch = match value.strip_suffix('%') {
+            Some(value) => {
+                ItemPatch { percent: Some(Some(Percent::parse_in(value, Lang::En).unwrap())), ..ItemPatch::default() }
+            }
+            None => ItemPatch { unit_price: Some(Some(UnitPrice::parse(value).unwrap())), ..ItemPatch::default() },
+        };
+        store.update_item(node.item.id, &patch).unwrap();
+    }
+    let tree = store.boq_tree(tree.boq.id).unwrap();
+    for (node, (oz, _, total)) in tree.items().into_iter().zip(fill) {
+        assert_eq!(node.total().unwrap().to_de(), total, "{oz}");
+    }
+    // 33,30 + 100,00 + 3,33 + 6,66 + 100,00 + 5,00 + 2,33 + 7,00
+    assert_eq!(tree.sections[0].sums().net.to_de(), "257,62");
+    assert_eq!(tree.sums().net.to_de(), "260,45");
+
+    // A reference that leads nowhere, or to another surcharge, is pointed out.
+    for on in [&[("77", None)][..], &[]] {
+        let list = [item("1", "1", "x"), surcharge("2", "ListInSubQty", on)].concat();
+        let read = gaeb::read(around(&format!("<Itemlist>{list}</Itemlist>")).as_bytes()).unwrap();
+        assert_eq!(read.notices, [Notice { code: NoticeCode::Surcharge, oz: "2".into(), detail: String::new() }]);
+    }
 }
 
 #[test]
@@ -232,6 +316,14 @@ fn files_that_would_lead_to_a_wrong_offer_are_refused() {
     assert_eq!(
         refused(&list(&[item("1", "1", "a"), item("1", "1", "b")].concat())),
         GaebError::NumberTwice("1".into())
+    );
+    assert_eq!(
+        refused(&list(&surcharge("1", "Anders", &[]))),
+        GaebError::Surcharge { oz: "1".into(), text: "Anders".into() }
+    );
+    assert_eq!(
+        refused(&list(&surcharge("1", "ListInSubQty", &[("2", Some("-1"))]))),
+        GaebError::Quantity { oz: "1".into(), text: "-1".into() }
     );
     assert!(matches!(refused(&list(&item("", "1", "a"))), GaebError::BadNumber(_)));
     assert!(matches!(refused(&list(&item("1/2", "1", "a"))), GaebError::BadNumber(_)));

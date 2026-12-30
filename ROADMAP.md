@@ -38,6 +38,8 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] **GAEB import** of a tender (X83, versions 3.2 and 3.3). What OpenAVA cannot represent is named, never
       dropped silently
 - [x] **Bedarfs- and Alternativpositionen**, because tenders contain them: priced, but not part of the sum
+- [x] **Zuschlagspositionen** in a tender: the bidder names the percentage, the amount follows from the positions
+      it applies to
 - [ ] **GAEB export**: the priced offer (X84) and an LV of one's own (X83)
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
@@ -58,6 +60,7 @@ The goal is an LV drafted by an AI assistant and approved by a person.
 - [ ] Change log with undo
 - [ ] MCP server with the tools described in [the architecture](docs/ARCHITECTURE.md#mcp-tools)
 - [ ] Search for comparable positions in earlier LVs
+- [ ] Import of tenders in the older GAEB 90 (`.d83`), as soon as there are files to test it with
 
 **Exit criteria**: an assistant drafts a Titel with prices from the catalogue, a person accepts one part
 and rejects the other, and undo restores the state before; no tool can change an LV without approval.
@@ -72,7 +75,7 @@ The goal is an EP that is calculated instead of typed.
 - [ ] Breakdown of the EP (*EP-Aufgliederung*) where a tender asks for it
 - [ ] Price requests to suppliers and comparison of their offers
 - [ ] Catalogue import from Excel, CSV and earlier LVs
-- [ ] Pauschal- and Zuschlagspositionen, Nachlass and Skonto
+- [ ] Pauschal- and Zuschlagspositionen in LVs of one's own, Nachlass and Skonto
 
 **Exit criteria**: changing the hourly wage updates every EP that depends on it, and the sum of all cost
 types plus markups equals the offer to the cent.
@@ -86,7 +89,7 @@ types plus markups equals the offer to the cent.
 
 ### 1.0: Dependable for one company
 
-- [ ] GAEB DA XML 3.4, and import of the older GAEB 90 and GAEB 2000 files that are still in use
+- [ ] GAEB DA XML 3.4, and import of GAEB 2000 if anybody still needs it
 - [ ] Updates from within the program on Windows and macOS
 - [ ] A handbook in German
 - [ ] A file format that stays readable, with a test for every released version

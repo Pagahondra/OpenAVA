@@ -72,12 +72,19 @@ scaled!(
     Money, decimals 2, at_least 2, german 2
 );
 
+scaled!(
+    /// The percentage of a Zuschlagsposition, in millionths of a percent.
+    Percent, decimals 6, at_least 0, german 2
+);
+
 /// GAEB: 11 digits, 3 of them decimals.
 const MAX_QUANTITY: i64 = 99_999_999_999;
 /// GAEB: 13 digits, 3 of them decimals.
 const MAX_UNIT_PRICE: i64 = 9_999_999_999_999;
 /// GAEB: 13 digits, 2 of them decimals.
 const MAX_TOTAL: i64 = 9_999_999_999_999;
+/// GAEB: 9 digits, 6 of them decimals.
+const MAX_PERCENT: i64 = 999_999_999;
 
 impl Quantity {
     pub fn from_milli(milli: i64) -> Result<Self> {
@@ -132,6 +139,24 @@ impl UnitPrice {
     }
 }
 
+impl Percent {
+    /// Negative ones are allowed, for a deduction.
+    pub fn from_millionths(millionths: i64) -> Result<Self> {
+        if (-MAX_PERCENT..=MAX_PERCENT).contains(&millionths) {
+            Ok(Self(millionths))
+        } else {
+            Err(Error::Invalid(Field::Surcharge, Problem::OutOfRange))
+        }
+    }
+
+    /// Reads what [`Self::format`] writes, with or without the sign.
+    pub fn parse_in(text: &str, lang: Lang) -> Result<Self> {
+        let text = text.trim().trim_end_matches('%');
+        let point = if lang == Lang::De { ',' } else { '.' };
+        Self::from_millionths(parse_scaled(text, 6, point, None).map_err(|p| Error::Invalid(Field::Surcharge, p))?)
+    }
+}
+
 impl Money {
     pub const fn from_cents(cents: i64) -> Self {
         Self(cents)
@@ -150,6 +175,12 @@ impl Money {
     pub fn percentage(self, basis_points: u32) -> Self {
         let cents = divide_rounded(i128::from(self.0) * i128::from(basis_points), 10_000);
         Self(i64::try_from(cents).unwrap_or(i64::MAX))
+    }
+
+    /// What a surcharge on this amount comes to, rounded like a GP.
+    pub fn surcharge(self, percent: Percent) -> Self {
+        let cents = divide_rounded(i128::from(self.0) * i128::from(percent.0), 100_000_000);
+        Self(i64::try_from(cents).unwrap_or(if cents < 0 { i64::MIN } else { i64::MAX }))
     }
 
     pub const fn plus(self, other: Self) -> Self {
@@ -335,6 +366,23 @@ mod tests {
     fn oversized_totals_are_an_error() {
         let q = Quantity::parse("99999999").unwrap();
         assert!(matches!(Money::total(q, UnitPrice::parse("9999999999").unwrap()), Err(Error::TotalTooLarge)));
+    }
+
+    #[test]
+    fn surcharges() {
+        let on = |cents, percent: &str| {
+            Money::from_cents(cents).surcharge(Percent::parse_in(percent, Lang::De).unwrap()).raw()
+        };
+        assert_eq!(on(10_000_000, "2"), 200_000, "the example of the GAEB documentation: 2 % of 100.000,00");
+        assert_eq!(on(10_050, " 2,5 %"), 251, "2,5125 rounds down");
+        assert_eq!(on(100, "0,5"), 1, "0,005 rounds up");
+        assert_eq!(on(100, "-0,5"), -1);
+        assert_eq!(on(i64::MAX, "999,999999"), i64::MAX);
+        assert_eq!(Percent::parse_in("3.333333", Lang::En).unwrap().to_de(), "3,333333");
+        assert_eq!(Percent::parse_in("3", Lang::De).unwrap().to_de(), "3,00");
+        for bad in ["", "%", "1000", "1,1234567", "1.5", "viel"] {
+            assert!(Percent::parse_in(bad, Lang::De).is_err(), "{bad:?} was accepted");
+        }
     }
 
     #[test]

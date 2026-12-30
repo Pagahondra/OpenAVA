@@ -13,7 +13,7 @@ use openava_core::model::{
     BidderText, Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemKind, ItemPatch, NewItem, NoteId,
     Project, SectionId, SectionKind,
 };
-use openava_core::{Quantity, Result, Store, UnitPrice};
+use openava_core::{Percent, Quantity, Result, Store, UnitPrice};
 
 use crate::boq_view::{self, BoqView};
 use crate::catalog_view::{self, CatalogView};
@@ -246,6 +246,8 @@ impl App {
                     ItemField::Quantity => patch.quantity = Some(Quantity::parse_in(text, self.lang)?),
                     ItemField::UnitPrice if empty => patch.unit_price = Some(None),
                     ItemField::UnitPrice => patch.unit_price = Some(Some(UnitPrice::parse_in(text, self.lang)?)),
+                    ItemField::Percent if empty => patch.percent = Some(None),
+                    ItemField::Percent => patch.percent = Some(Some(Percent::parse_in(text, self.lang)?)),
                 }
                 self.store.update_item(id, &patch).map(|_| ())
             }

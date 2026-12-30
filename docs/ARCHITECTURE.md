@@ -76,11 +76,15 @@ stable and the C dependency is gone.
 
 - `core/src/gaeb/` turns a file into a `Tender`: `decode.rs` finds the character encoding, `read.rs` walks
   the XML, `text.rs` makes plain text of formatted text. Nothing is stored before a person has seen what was read.
-- An imported LV is **locked**. `core` refuses every change except EP, cost group, the quantities the client
-  left open and the gaps for the bidder. The table `tenders` holds the original file for the X84.
+- An imported LV is **locked**. `core` refuses every change except EP, surcharge percentage, cost group, the
+  quantities the client left open and the gaps for the bidder. The table `tenders` holds the original file for the X84.
 - Whatever OpenAVA shows differently or not at all becomes a **notice** with its OZ, shown before the import and
   kept in the check. Unknown elements are reported by name. What would lead to a wrong offer, such as a
   negative quantity, another currency or an OZ that occurs twice, is refused.
+- **Zuschlagspositionen** (`MarkupItem`) follow the GAEB rules: a surcharge applies to the positions *before* it
+  in its Titel (all, or those marked since the surcharge before), or to a list with quantities. Its base is the sum
+  of the rounded GPs of positions that count, never of other surcharges. `boq_tree` works it out on every
+  reading, so it cannot be out of date.
 - Order comes from the file (`rank`), not from the numbers, because those need not have leading zeros.
 - Files come from strangers: size, number of nodes and depth are limited, and DTDs with their entities are refused.
 

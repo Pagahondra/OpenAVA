@@ -480,7 +480,7 @@ fn an_alternative_leaves_the_sum() {
 fn a_tender_is_imported_and_priced() {
     let mut w = window(small());
     open_tender(&mut w, "tender.x83", tender::TENDER);
-    for shown in ["Rohbau  Rohbauarbeiten Schule", "M-2027-04", "15.02.2027, 10:30 Uhr", "5", "Bitte beachten:"] {
+    for shown in ["Rohbau  Rohbauarbeiten Schule", "M-2027-04", "15.02.2027, 10:30 Uhr", "7", "Bitte beachten:"] {
         w.get_by_label(shown);
     }
     assert_eq!(w.state().store().projects().unwrap().len(), 1, "nothing is stored before it is confirmed");
@@ -507,6 +507,19 @@ fn a_tender_is_imported_and_priced() {
     w.get_by_label("01.01.0010").click();
     w.run();
     enter(&mut w, "Bieterangabe 1: Fabrikat der Schalung", "Musterschalung");
+    // From the last price Enter leads on to the percentage of the surcharges.
+    enter(&mut w, "EP € 02.0010", "500");
+    let field = |n: &egui_kittest::kittest::AccessKitNode<'_>| {
+        n.role() == Role::TextInput && n.is_focused() && n.label().as_deref() == Some("Zuschlag % 02.0020")
+    };
+    w.get_by(field).type_text("5");
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    enter(&mut w, "Zuschlag % 02.0030", "2,5 %");
+    w.get_by_label("02.0020").click();
+    w.run();
+    w.get_by_label("Zuschlag auf alle Positionen davor im Titel");
     w.get_by_label("Vorbemerkungen").click();
     w.run();
     w.get_by(|n| {
@@ -515,8 +528,9 @@ fn a_tender_is_imported_and_priced() {
 
     let store = w.state().store();
     let tree = store.boq_tree(boq).unwrap();
-    // 125,5 × 100,00; the alternative does not count
-    assert_eq!(tree.sums().net.to_de(), "12.550,00");
+    // 125,5 × 100,00 + 500,00; the alternative does not count. Surcharges: 5 % of 500,00
+    // and 2,5 % of 10 × 100,00 + 500,00
+    assert_eq!(tree.sums().net.to_de(), "13.112,50");
     let items = tree.items();
     assert_eq!(items[3].item.quantity, quantity("3"));
     assert_eq!(store.bidder_texts(boq).unwrap()[&items[0].item.id][0].value, "Musterschalung");

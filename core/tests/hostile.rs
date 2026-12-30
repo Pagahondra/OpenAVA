@@ -96,7 +96,8 @@ fn assert_sound(store: &Store) {
                 assert!(node.oz.len() <= 14 + 4, "{}", node.oz); // digits and the points between them
                 assert!(xml_safe(&item.short_text) && xml_safe(&item.long_text) && xml_safe(&item.unit));
                 assert!(!item.short_text.contains('\n'));
-                assert_eq!(item.total().is_some(), item.unit_price.is_some());
+                let filled = item.surcharge.map_or(item.unit_price.is_some(), |s| s.percent.is_some());
+                assert_eq!(node.total().is_some(), filled);
             }
             if can_offer {
                 offer_pdf(store, boq.id, Lang::De).unwrap();
@@ -208,6 +209,7 @@ fn hostile_texts_in_every_function() {
         for lang in LANGS {
             quiet(Quantity::parse_in(t, lang));
             quiet(UnitPrice::parse_in(t, lang));
+            quiet(Percent::parse_in(t, lang));
             quiet(parse_percent(t, lang));
             format_date(&parse_date(t, lang), lang);
         }
@@ -246,6 +248,22 @@ fn hostile_numbers_and_ids() {
             assert!(store.delete_catalog_entry(CatalogEntryId(a)).is_err());
             assert!(store.delete_catalog_price(CatalogPriceId(a)).is_err());
         }
+    }
+    // The largest prices with the largest surcharges on them.
+    let boq = store.import_tender(None, &gaeb::read(tender::TENDER.as_bytes()).unwrap()).unwrap().id;
+    let items: Vec<_> = store.boq_tree(boq).unwrap().items().iter().map(|node| node.item.clone()).collect();
+    for number in numbers.into_iter().chain([999_999_999, -999_999_999]) {
+        for item in &items {
+            let percent = Percent::from_millionths(number).ok().filter(|_| item.surcharge.is_some());
+            let unit_price = UnitPrice::from_milli(number / 10 * 10).ok().filter(|_| item.surcharge.is_none());
+            for patch in [
+                ItemPatch { percent: Some(percent), ..ItemPatch::default() },
+                ItemPatch { unit_price: Some(unit_price), ..ItemPatch::default() },
+            ] {
+                quiet(store.update_item(item.id, &patch));
+            }
+        }
+        assert_sound(&store);
     }
     for digits in [0, 1, 4, 5, 9, 10, usize::MAX] {
         for vat in [0, 10_000, 10_001, u32::MAX] {

@@ -8,7 +8,7 @@ use egui_extras::{Column, TableBuilder, TableRow};
 use openava_core::check::{Finding, Severity};
 use openava_core::i18n::{Lang, Text};
 use openava_core::model::{
-    BoqTree, Entry, ItemId, ItemKind, ItemNode, Note, NoteId, SectionId, SectionKind, SectionNode, TenderInfo,
+    BoqTree, Entry, Item, ItemId, ItemKind, ItemNode, Note, NoteId, SectionId, SectionKind, SectionNode, TenderInfo,
 };
 use openava_core::{Quantity, format_percent};
 
@@ -308,7 +308,7 @@ fn table(ui: &mut Ui, open: &OpenBoq, view: &mut BoqView, scene: &mut Scene<'_>)
                     Row::Note(note) => note_row(&mut row, note, selected),
                     Row::Item(node) => {
                         let next = lines[row.index() + 1..].iter().find_map(|row| match row {
-                            Row::Item(next) => Some(next.item.id),
+                            Row::Item(next) => Some(&next.item),
                             Row::Section(..) | Row::Note(_) => None,
                         });
                         item_row(&mut row, node, next, selected, locked, scene);
@@ -389,7 +389,7 @@ fn section_row(
 fn item_row(
     row: &mut TableRow<'_, '_>,
     node: &ItemNode,
-    next: Option<ItemId>,
+    next: Option<&Item>,
     selected: bool,
     locked: bool,
     scene: &mut Scene<'_>,
@@ -403,17 +403,26 @@ fn item_row(
         shade(ui);
         let palette = theme::palette(ui);
         widgets::plain(ui, RichText::new(&node.oz).color(palette.muted));
-        let mark = match item.kind {
-            ItemKind::Normal => return,
-            ItemKind::Optional | ItemKind::OptionalCounted => "B",
-            ItemKind::Alternative => "A",
+        let kind = match item.kind {
+            ItemKind::Normal => None,
+            ItemKind::Optional | ItemKind::OptionalCounted => Some("B"),
+            ItemKind::Alternative => Some("A"),
         };
-        ui.add_space(6.0);
-        ui.label(RichText::new(mark).strong().color(palette.accent)).on_hover_text(item.kind.name(lang));
+        let kind = kind.map(|mark| (mark, item.kind.name(lang)));
+        let surcharge = item.surcharge.map(|surcharge| ("Z", surcharge.on.name(lang)));
+        for (mark, meaning) in kind.into_iter().chain(surcharge) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(mark).strong().color(palette.accent)).on_hover_text(meaning);
+        }
     });
 
-    let price = item.unit_price.map(|price| price.format(lang)).unwrap_or_default();
-    let total = item.total().map(|total| total.format(lang)).unwrap_or_default();
+    let price = match item.surcharge {
+        Some(surcharge) => surcharge.percent.map(|percent| percent.format(lang)),
+        None => item.unit_price.map(|price| price.format(lang)),
+    };
+    let price = price.unwrap_or_default();
+    let (price_field, price_name) = price_field(item);
+    let total = node.total().map(|total| total.format(lang)).unwrap_or_default();
     // As empty as the client left it.
     let blank = item.quantity_open && item.quantity == Quantity::ZERO;
     let quantity = if blank { String::new() } else { item.quantity.format(lang) };
@@ -421,12 +430,19 @@ fn item_row(
         (ItemField::ShortText, Look::Cell, texts::SHORT_TEXT, item.short_text.clone()),
         (ItemField::Quantity, Look::Figure, texts::QUANTITY, quantity),
         (ItemField::Unit, Look::Cell, texts::UNIT, item.unit.clone()),
-        (ItemField::UnitPrice, Look::Figure, texts::UNIT_PRICE, price),
+        (price_field, Look::Figure, price_name, price),
     ];
     for (field, look, name, stored) in cells {
         row.col(|ui| {
             shade(ui);
-            if locked && !(field == ItemField::UnitPrice || field == ItemField::Quantity && item.quantity_open) {
+            if let (ItemField::Quantity, true) = (field, item.surcharge.is_some()) {
+                let base = format!("{} €", node.base.format(lang));
+                let name = texts::SURCHARGE_BASE.get(lang);
+                widgets::figures(ui, RichText::new(&base).color(theme::palette(ui).muted));
+                ui.response().on_hover_text(format!("{name} {base}"));
+                return;
+            }
+            if locked && !(field == price_field || field == ItemField::Quantity && item.quantity_open) {
                 return if look == Look::Figure { widgets::figures(ui, stored) } else { widgets::plain(ui, stored) };
             }
             let name = format!("{} {}", name.get(lang), node.oz);
@@ -436,8 +452,9 @@ fn item_row(
             }
             // Enter goes down the column, for filling in one price after the other.
             if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let next = next.filter(|_| !locked || field == ItemField::UnitPrice);
-                scene.actions.extend(next.map(|next| Action::Edit(next, field)));
+                let next = next.filter(|_| !locked || field == price_field);
+                let below = |next: &Item| if field == price_field { self::price_field(next).0 } else { field };
+                scene.actions.extend(next.map(|next| Action::Edit(next.id, below(next))));
             }
         });
     }
@@ -459,6 +476,14 @@ fn item_row(
             ui.label(group.code().to_string()).on_hover_text(group.name());
         }
     });
+}
+
+/// What a person fills in: the unit price, or the percentage of a surcharge.
+fn price_field(item: &Item) -> (ItemField, Text) {
+    match item.surcharge {
+        Some(_) => (ItemField::Percent, texts::SURCHARGE),
+        None => (ItemField::UnitPrice, texts::UNIT_PRICE),
+    }
 }
 
 fn kind(kind: SectionKind) -> Text {
@@ -560,6 +585,10 @@ fn item_details(ui: &mut Ui, open: &OpenBoq, node: &ItemNode, scene: &mut Scene<
         let text = format!("{} {} {}", texts::ALTERNATIVE_TO.get(lang), base.oz, base.item.short_text);
         ui.add(egui::Label::new(widgets::muted(ui, &text)).truncate());
     }
+    if let Some(surcharge) = item.surcharge {
+        ui.label(surcharge.on.name(lang));
+        ui.label(format!("{} {} €", texts::SURCHARGE_BASE.get(lang), node.base.format(lang)));
+    }
     ui.add_space(4.0);
     if let Some(group) = widgets::cost_group(ui, lang, item.cost_group) {
         scene.actions.push(Action::SetCostGroup(item.id, group));
@@ -571,7 +600,7 @@ fn item_details(ui: &mut Ui, open: &OpenBoq, node: &ItemNode, scene: &mut Scene<
         ui.label(format!("{}: {price}", texts::ORIGIN_CATALOG.get(lang)));
         ui.add_space(4.0);
     }
-    if ui.button(texts::SAVE_TO_CATALOG.get(lang)).clicked() {
+    if item.surcharge.is_none() && ui.button(texts::SAVE_TO_CATALOG.get(lang)).clicked() {
         scene.actions.push(Action::ask(Dialog::save_to_catalog(item.id)));
     }
     ui.add_space(4.0);

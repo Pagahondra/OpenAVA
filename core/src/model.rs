@@ -2,7 +2,7 @@
 
 use crate::din276::CostGroup;
 use crate::i18n::{Lang, Text};
-use crate::number::{Money, Quantity, UnitPrice};
+use crate::number::{Money, Percent, Quantity, UnitPrice};
 
 macro_rules! ids {
     ($($name:ident),*) => {$(
@@ -172,6 +172,41 @@ pub struct Alternatives {
     pub serial: u8,
 }
 
+/// Which positions a Zuschlagsposition applies to. Only what counts towards the sum is part of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurchargeOn {
+    /// Those the client has marked since the Zuschlagsposition before.
+    Marked,
+    /// All before it in the same title.
+    Preceding,
+    /// Those the client has listed, maybe with a part of their quantity.
+    Listed,
+}
+
+impl SurchargeOn {
+    pub fn name(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Marked => Text::new(
+                "Zuschlag auf die gekennzeichneten Positionen davor",
+                "surcharge on the marked positions before it",
+            ),
+            Self::Preceding => {
+                Text::new("Zuschlag auf alle Positionen davor im Titel", "surcharge on all before it in the title")
+            }
+            Self::Listed => Text::new("Zuschlag auf die aufgeführten Positionen", "surcharge on the listed positions"),
+        }
+        .get(lang)
+    }
+}
+
+/// What makes a position a Zuschlagsposition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Surcharge {
+    pub on: SurchargeOn,
+    /// `None` until the bidder has filled it in.
+    pub percent: Option<Percent>,
+}
+
 /// Position
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -196,10 +231,14 @@ pub struct Item {
     pub rank: i64,
     /// The client leaves the quantity to the bidder.
     pub quantity_open: bool,
+    /// A Zuschlagsposition has a percentage in place of quantity and unit price.
+    pub surcharge: Option<Surcharge>,
+    /// The client has marked it for a surcharge, see [`SurchargeOn::Marked`].
+    pub marked: bool,
 }
 
 impl Item {
-    /// GP. Stored items are checked to have a total that fits, see `Store`.
+    /// Quantity × EP. [`ItemNode::total`] also knows the GP of a Zuschlagsposition. Stored items are checked to have a total that fits, see `Store`.
     pub fn total(&self) -> Option<Money> {
         self.unit_price.and_then(|price| Money::total(self.quantity, price).ok())
     }
@@ -231,6 +270,8 @@ pub struct ItemPatch {
     pub cost_group: Option<Option<CostGroup>>,
     /// An alternative belongs to the last normal position before it in the same title.
     pub kind: Option<ItemKind>,
+    /// For a Zuschlagsposition. `Some(None)` removes the percentage.
+    pub percent: Option<Option<Percent>>,
 }
 
 /// A whole LV with sums, ready to show, check or export.
@@ -284,6 +325,18 @@ pub struct ItemNode {
     pub item: Item,
     /// The full number, such as `01.02.0010`.
     pub oz: String,
+    /// The amount that a Zuschlagsposition is a percentage of; zero for all others.
+    pub base: Money,
+}
+
+impl ItemNode {
+    /// GP, `None` as long as the price or percentage is missing.
+    pub fn total(&self) -> Option<Money> {
+        match self.item.surcharge {
+            Some(surcharge) => surcharge.percent.map(|percent| self.base.surcharge(percent)),
+            None => self.item.total(),
+        }
+    }
 }
 
 /// Sums of the rounded GPs of the positions that count.
@@ -301,7 +354,7 @@ impl SectionNode {
     }
 
     pub fn sums(&self) -> Sums {
-        let items = self.items.iter().map(|node| match node.item.total() {
+        let items = self.items.iter().map(|node| match node.total() {
             Some(net) => Sums { net: if node.item.kind.counts() { net } else { Money::ZERO }, unpriced: 0 },
             None => Sums { net: Money::ZERO, unpriced: 1 },
         });

@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::boq::{boq, item, project};
 use super::{Store, affected, real_date};
 use crate::error::{Entity, Error, Field, Result};
-use crate::gaeb::{Notice, NoticeCode, Tender, TenderEntry, TenderItem};
+use crate::gaeb::{Notice, NoticeCode, Tender, TenderEntry, TenderItem, TenderSurcharge};
 use crate::model::{BidderText, Boq, BoqId, ItemId, ProjectId, SectionId};
 use crate::text;
 
@@ -55,7 +55,9 @@ impl Store {
                 )?
                 .execute(params![id, position as i64, notice.code.id(), notice.oz, notice.detail])?;
             }
-            Import { tx, boq: id, rank: 0 }.entries(None, &tender.entries)?;
+            let mut import = Import { tx, boq: id, rank: 0, ids: HashMap::new(), listed: Vec::new() };
+            import.entries(None, &tender.entries)?;
+            import.surcharges()?;
             boq(tx, id)
         })
     }
@@ -100,14 +102,18 @@ impl Store {
 }
 
 struct Import<'a> {
-    tx: &'a Transaction<'a>,
+    tx: &'a Connection,
     boq: BoqId,
     /// Counts everything in the order of the file.
     rank: i64,
+    /// The positions by their ID in the file.
+    ids: HashMap<&'a str, i64>,
+    /// The surcharges on listed positions, which may come later in the file.
+    listed: Vec<(i64, &'a TenderSurcharge)>,
 }
 
-impl Import<'_> {
-    fn entries(&mut self, parent: Option<SectionId>, entries: &[TenderEntry]) -> Result<()> {
+impl<'a> Import<'a> {
+    fn entries(&mut self, parent: Option<SectionId>, entries: &'a [TenderEntry]) -> Result<()> {
         for entry in entries {
             self.rank += 1;
             match entry {
@@ -131,10 +137,10 @@ impl Import<'_> {
         Ok(())
     }
 
-    fn item(&self, section: SectionId, item: &TenderItem) -> Result<()> {
+    fn item(&mut self, section: SectionId, item: &'a TenderItem) -> Result<()> {
         let sql = "INSERT INTO items (section_id, number, short_text, long_text, quantity_milli, unit, kind,
-                                      alternative_group, alternative_serial, rank, quantity_open)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
+                                      alternative_group, alternative_serial, rank, quantity_open, surcharge, marked)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
         self.tx.prepare_cached(sql)?.execute(params![
             section,
             item.number,
@@ -146,12 +152,32 @@ impl Import<'_> {
             item.alternatives.map(|a| a.group),
             item.alternatives.map(|a| a.serial),
             self.rank,
-            item.quantity_open
+            item.quantity_open,
+            item.surcharge.as_ref().map(|s| s.on),
+            item.marked
         ])?;
         let id = self.tx.last_insert_rowid();
+        match &item.surcharge {
+            Some(surcharge) => self.listed.push((id, surcharge)),
+            None if item.id.is_empty() => {}
+            None => drop(self.ids.insert(&item.id, id)),
+        }
         for text in &item.bidder_texts {
             let sql = "INSERT INTO bidder_texts (item_id, mark, caption) VALUES (?1, ?2, ?3)";
             self.tx.prepare_cached(sql)?.execute(params![id, text.mark, text.caption])?;
+        }
+        Ok(())
+    }
+
+    /// The reader has pointed out references that lead nowhere.
+    fn surcharges(&self) -> Result<()> {
+        for (id, surcharge) in &self.listed {
+            for (position, (target, quantity)) in surcharge.listed.iter().enumerate() {
+                let Some(target) = self.ids.get(target.as_str()) else { continue };
+                let sql = "INSERT INTO surcharge_items (item_id, position, target_id, quantity_milli)
+                           VALUES (?1, ?2, ?3, ?4)";
+                self.tx.prepare_cached(sql)?.execute(params![id, position as i64, target, quantity])?;
+            }
         }
         Ok(())
     }

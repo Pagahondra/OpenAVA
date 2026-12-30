@@ -79,6 +79,8 @@ texts! {
     COST_GROUP: "Kostengruppe (DIN 276)", "Cost group (DIN 276)";
     ITEM_KIND: "Art der Position", "Kind of position";
     NOT_IN_SUM: "Nicht in der Summe", "Not in the sum";
+    SURCHARGE: "Zuschlag %", "Surcharge %";
+    SURCHARGE_BASE: "Zuschlag auf", "Surcharge on";
     ALTERNATIVE_TO: "Alternative zu", "Alternative to";
     NO_COST_GROUP: "Keine", "None";
     SEARCH_COST_GROUP: "Nummer oder Bezeichnung", "Number or heading";

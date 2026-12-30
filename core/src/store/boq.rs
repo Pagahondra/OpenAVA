@@ -10,9 +10,9 @@ use super::{Store, affected, found, or_taken};
 use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::model::{
     Alternatives, Boq, BoqId, BoqTree, Item, ItemId, ItemKind, ItemNode, ItemPatch, NewBoq, NewItem, Note, OzLayout,
-    Project, ProjectId, Section, SectionId, SectionKind, SectionNode, TenderInfo,
+    Project, ProjectId, Section, SectionId, SectionKind, SectionNode, Surcharge, SurchargeOn, TenderInfo,
 };
-use crate::number::Money;
+use crate::number::{Money, Quantity};
 use crate::{numbering, text};
 
 const BOQ_COLUMNS: &str = "id, guid, project_id, name, title, level_digits, item_digits, vat_basis_points, \
@@ -22,7 +22,7 @@ const SECTION_COLUMNS: &str = "id, guid, parent_id, kind, number, title, rank, i
 const ITEM_COLUMNS: &str = "items.id, items.guid, items.section_id, items.number, items.short_text, items.long_text, \
      items.quantity_milli, items.unit, items.unit_price_milli, items.cost_group, items.catalog_entry_id, \
      items.catalog_price_milli, items.kind, items.alternative_group, items.alternative_serial, \
-     items.rank, items.quantity_open";
+     items.rank, items.quantity_open, items.surcharge, items.surcharge_percent, items.marked";
 
 /// GAEB allows no larger group and serial numbers.
 const MAX_GROUP: u16 = 999;
@@ -213,6 +213,9 @@ impl Store {
             changed.quantity = patch.quantity.unwrap_or(changed.quantity);
             changed.unit_price = patch.unit_price.unwrap_or(changed.unit_price);
             changed.cost_group = patch.cost_group.unwrap_or(changed.cost_group);
+            if let Some(percent) = patch.percent {
+                changed.surcharge.as_mut().ok_or(Error::NotFound(Entity::Surcharge))?.percent = percent;
+            }
             check_total(&changed)?;
             if let Some(kind) = patch.kind.filter(|&kind| kind != changed.kind) {
                 changed.alternatives = alternatives_after(tx, &changed, kind)?;
@@ -222,8 +225,10 @@ impl Store {
             if let Some(tender) = tender_of(tx, stored.section_id)? {
                 // Price and cost group are the bidder's own, and the quantity if it was left open.
                 let quantity = if stored.quantity_open { changed.quantity } else { stored.quantity };
-                let (unit_price, cost_group) = (changed.unit_price, changed.cost_group);
-                if changed != (Item { quantity, unit_price, cost_group, ..stored }) {
+                // A Zuschlagsposition has a percentage instead.
+                let unit_price = if stored.surcharge.is_none() { changed.unit_price } else { None };
+                let (surcharge, cost_group) = (changed.surcharge, changed.cost_group);
+                if changed != (Item { quantity, unit_price, surcharge, cost_group, ..stored }) {
                     return Err(Error::Locked);
                 }
                 if tender.price_decimals < 3 && unit_price.is_some_and(|price| price.raw() % 10 != 0) {
@@ -234,7 +239,7 @@ impl Store {
             let updated = tx.execute(
                 "UPDATE items SET number = ?2, short_text = ?3, long_text = ?4, quantity_milli = ?5, unit = ?6,
                                   unit_price_milli = ?7, cost_group = ?8, kind = ?9,
-                                  alternative_group = ?10, alternative_serial = ?11
+                                  alternative_group = ?10, alternative_serial = ?11, surcharge_percent = ?12
                  WHERE id = ?1",
                 params![
                     id,
@@ -247,7 +252,8 @@ impl Store {
                     changed.cost_group,
                     changed.kind,
                     changed.alternatives.map(|a| a.group),
-                    changed.alternatives.map(|a| a.serial)
+                    changed.alternatives.map(|a| a.serial),
+                    changed.surcharge.and_then(|s| s.percent)
                 ],
             );
             or_taken(updated, || Error::NumberTaken(changed.number.clone()))?;
@@ -320,7 +326,9 @@ impl Store {
             notes.entry(section).or_default().push(note);
         }
 
-        let mut parts = Parts { sections, items, notes };
+        let listed = listed(&tx, id, &items)?;
+
+        let mut parts = Parts { sections, items, notes, listed };
         Ok(BoqTree { boq, notes: parts.notes.remove(&None).unwrap_or_default(), sections: parts.build(None, "") })
     }
 }
@@ -330,6 +338,8 @@ struct Parts {
     sections: HashMap<Option<SectionId>, Vec<Section>>,
     items: HashMap<SectionId, Vec<Item>>,
     notes: HashMap<Option<SectionId>, Vec<Note>>,
+    /// What the listed positions of a Zuschlagsposition come to.
+    listed: HashMap<ItemId, Money>,
 }
 
 impl Parts {
@@ -341,13 +351,68 @@ impl Parts {
                 let below = if section.implied { String::new() } else { format!("{oz}.") };
                 let children = self.build(Some(section.id), &below);
                 let items = self.items.remove(&section.id).unwrap_or_default();
-                let items =
-                    items.into_iter().map(|item| ItemNode { oz: format!("{below}{}", item.number), item }).collect();
+                let items = self.items(items, &below);
                 let notes = self.notes.remove(&Some(section.id)).unwrap_or_default();
                 SectionNode { section, oz, children, items, notes }
             })
             .collect()
     }
+
+    /// The positions of a title with the amounts that surcharges among them apply to.
+    fn items(&self, items: Vec<Item>, prefix: &str) -> Vec<ItemNode> {
+        let (mut preceding, mut marked) = (Money::ZERO, Money::ZERO);
+        // Surcharges directly behind each other apply to the same marked positions.
+        let mut after_surcharge = false;
+        let mut nodes = Vec::with_capacity(items.len());
+        for item in items {
+            let base = match item.surcharge {
+                Some(Surcharge { on: SurchargeOn::Marked, .. }) => marked,
+                Some(Surcharge { on: SurchargeOn::Preceding, .. }) => preceding,
+                Some(Surcharge { on: SurchargeOn::Listed, .. }) => {
+                    self.listed.get(&item.id).copied().unwrap_or_default()
+                }
+                None => {
+                    if after_surcharge {
+                        marked = Money::ZERO;
+                    }
+                    let total = item.total().filter(|_| item.kind.counts()).unwrap_or_default();
+                    preceding = preceding.plus(total);
+                    if item.marked {
+                        marked = marked.plus(total);
+                    }
+                    Money::ZERO
+                }
+            };
+            after_surcharge = item.surcharge.is_some();
+            nodes.push(ItemNode { oz: format!("{prefix}{}", item.number), item, base });
+        }
+        nodes
+    }
+}
+
+/// The amounts that surcharges on listed positions apply to.
+fn listed(conn: &Connection, id: BoqId, items: &HashMap<SectionId, Vec<Item>>) -> Result<HashMap<ItemId, Money>> {
+    let mut query = conn.prepare(
+        "SELECT item_id, target_id, surcharge_items.quantity_milli FROM surcharge_items
+         JOIN items ON items.id = item_id JOIN sections ON sections.id = items.section_id
+         WHERE sections.boq_id = ?1",
+    )?;
+    let rows = query.query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let rows: Vec<(ItemId, ItemId, Option<Quantity>)> = rows.collect::<rusqlite::Result<_>>()?;
+    let mut amounts = HashMap::new();
+    if rows.is_empty() {
+        return Ok(amounts);
+    }
+    let by_id: HashMap<ItemId, &Item> = items.values().flatten().map(|item| (item.id, item)).collect();
+    for (surcharge, target, part) in rows {
+        let Some(target) = by_id.get(&target).filter(|target| target.kind.counts()) else { continue };
+        // A part so large that its amount does not fit is more than the whole.
+        let part = part.zip(target.unit_price).and_then(|(part, price)| Money::total(part, price).ok());
+        let amount = part.or_else(|| target.total()).unwrap_or_default();
+        let sum: &mut Money = amounts.entry(surcharge).or_default();
+        *sum = sum.plus(amount);
+    }
+    Ok(amounts)
 }
 
 /// Adds a position within a running transaction.
@@ -554,6 +619,11 @@ fn read_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         },
         rank: row.get(15)?,
         quantity_open: row.get(16)?,
+        surcharge: match row.get(17)? {
+            Some(on) => Some(Surcharge { on, percent: row.get(18)? }),
+            None => None,
+        },
+        marked: row.get(19)?,
     })
 }
 
@@ -576,6 +646,28 @@ impl FromSql for ItemKind {
             "optional" => Ok(Self::Optional),
             "optional_counted" => Ok(Self::OptionalCounted),
             "alternative" => Ok(Self::Alternative),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
+impl ToSql for SurchargeOn {
+    fn to_sql(&self, target: Assign<'_>) -> rusqlite::Result<()> {
+        match self {
+            Self::Marked => "marked",
+            Self::Preceding => "preceding",
+            Self::Listed => "listed",
+        }
+        .to_sql(target)
+    }
+}
+
+impl FromSql for SurchargeOn {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "marked" => Ok(Self::Marked),
+            "preceding" => Ok(Self::Preceding),
+            "listed" => Ok(Self::Listed),
             _ => Err(FromSqlError::InvalidType),
         }
     }
