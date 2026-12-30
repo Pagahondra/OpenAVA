@@ -263,13 +263,13 @@ fn random_edits_agree_with_a_second_calculation() {
         let project = store.create_project("Musterhaus", "").unwrap().id;
         let boq = store.create_boq(project, &NewBoq::new("LV", "Rohbau")).unwrap().id;
         let mut sections: Vec<SectionId> = Vec::new();
-        // Position → (title, quantity in thousandths, price in thousandths)
-        let mut books: BTreeMap<ItemId, (SectionId, i64, Option<i64>)> = BTreeMap::new();
+        // Position → (title, quantity in thousandths, price in thousandths, in the sum)
+        let mut books: BTreeMap<ItemId, (SectionId, i64, Option<i64>, bool)> = BTreeMap::new();
 
         for step in 0..400 {
             let context = format!("seed {seed}, step {step}");
             let pick = |dice: &mut Dice| books.keys().nth(dice.roll(books.len().max(1))).copied();
-            match dice.roll(10) {
+            match dice.roll(11) {
                 0 if sections.len() < 90 => {
                     sections.push(store.add_section(boq, None, SectionKind::Title, None, "Titel").unwrap().id);
                 }
@@ -285,12 +285,24 @@ fn random_edits_agree_with_a_second_calculation() {
                     }
                 }
                 3 => {
-                    if let Some(id) = pick(&mut dice) {
-                        let copy = store.duplicate_item(id).unwrap().id;
-                        books.insert(copy, books[&id]);
+                    if let Some(id) = pick(&mut dice)
+                        && let Ok(copy) = store.duplicate_item(id)
+                    {
+                        books.insert(copy.id, books[&id]);
                     }
                 }
-                4..=6 => {
+                4 => {
+                    if let Some(id) = pick(&mut dice) {
+                        let kind = ItemKind::ALL[dice.roll(4)];
+                        // An alternative may be refused, then nothing may have changed.
+                        if store.update_item(id, &ItemPatch { kind: Some(kind), ..ItemPatch::default() }).is_ok() {
+                            books.entry(id).and_modify(|entry| entry.3 = kind.counts());
+                        } else {
+                            assert_eq!(kind, ItemKind::Alternative);
+                        }
+                    }
+                }
+                5..=7 => {
                     if let Some(id) = pick(&mut dice) {
                         let quantity = dice.roll(5_000_000) as i64;
                         let price = (dice.roll(5) > 0).then(|| dice.roll(9_000_000) as i64 - 1_000_000);
@@ -300,12 +312,12 @@ fn random_edits_agree_with_a_second_calculation() {
                             ..ItemPatch::default()
                         };
                         store.update_item(id, &patch).unwrap();
-                        books.insert(id, (books[&id].0, quantity, price));
+                        books.insert(id, (books[&id].0, quantity, price, books[&id].3));
                     }
                 }
                 _ if !sections.is_empty() => {
                     let section = sections[dice.roll(sections.len())];
-                    books.insert(store.add_item(section, &NewItem::default()).unwrap().id, (section, 0, None));
+                    books.insert(store.add_item(section, &NewItem::default()).unwrap().id, (section, 0, None, true));
                 }
                 _ => {}
             }
@@ -321,9 +333,9 @@ fn random_edits_agree_with_a_second_calculation() {
                 let (whole, rest) = (exact / 10_000, exact % 10_000);
                 whole + if rest.abs() >= 5_000 { exact.signum() } else { 0 }
             };
-            let net: i128 = books.values().filter_map(|&(_, q, p)| p.map(|p| cents(q, p))).sum();
+            let net: i128 = books.values().filter(|b| b.3).filter_map(|&(_, q, p, _)| p.map(|p| cents(q, p))).sum();
             assert_eq!(i128::from(tree.sums().net.raw()), net, "{context}");
-            assert_eq!(tree.sums().unpriced, books.values().filter(|(.., p)| p.is_none()).count(), "{context}");
+            assert_eq!(tree.sums().unpriced, books.values().filter(|(_, _, p, _)| p.is_none()).count(), "{context}");
             let numbers: Vec<&String> = tree.items().iter().map(|node| &node.oz).collect();
             assert!(numbers.is_sorted_by(|a, b| a < b), "{context}: {numbers:?}");
         }

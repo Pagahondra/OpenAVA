@@ -1,10 +1,10 @@
 //! Checks an LV before it goes out. Person and assistant see the same findings.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::i18n::{Lang, Text};
-use crate::model::{BoqId, BoqTree, ItemId, ItemNode, SectionNode};
+use crate::model::{BoqId, BoqTree, ItemId, ItemKind, ItemNode, SectionNode};
 use crate::number::{Quantity, UnitPrice};
 use crate::placeholder;
 use crate::store::Store;
@@ -29,6 +29,7 @@ pub enum Code {
     PriceZero,
     PlaceholderOpen,
     CatalogPriceChanged,
+    BaseMissing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,13 +62,16 @@ impl Code {
             Self::PriceZero => "price_zero",
             Self::PlaceholderOpen => "placeholder_open",
             Self::CatalogPriceChanged => "catalog_price_changed",
+            Self::BaseMissing => "base_missing",
         }
     }
 
     pub const fn severity(self) -> Severity {
         match self {
             Self::EmptyBoq | Self::ShortTextMissing | Self::UnitMissing | Self::PlaceholderOpen => Severity::Error,
-            Self::EmptySection | Self::QuantityMissing | Self::PriceMissing | Self::PriceZero => Severity::Warning,
+            Self::EmptySection | Self::QuantityMissing | Self::PriceMissing | Self::PriceZero | Self::BaseMissing => {
+                Severity::Warning
+            }
             Self::LongTextMissing | Self::CatalogPriceChanged => Severity::Hint,
         }
     }
@@ -83,6 +87,10 @@ impl Code {
             Self::PriceMissing => Text::new("Der Einheitspreis fehlt", "the unit price is missing"),
             Self::PriceZero => Text::new("Der Einheitspreis ist 0", "the unit price is 0"),
             Self::PlaceholderOpen => Text::new("Platzhalter nicht ausgefüllt", "placeholder not filled in"),
+            Self::BaseMissing => Text::new(
+                "Die Position, zu der sie eine Alternative ist, fehlt",
+                "the position it could replace is missing",
+            ),
             Self::CatalogPriceChanged => {
                 Text::new("Der Katalogpreis hat sich geändert, er beträgt jetzt", "the catalogue price is now")
             }
@@ -116,6 +124,22 @@ fn check(tree: &BoqTree, new_prices: &HashMap<ItemId, UnitPrice>) -> Vec<Finding
     }
     for section in &tree.sections {
         check_section(section, new_prices, &mut findings);
+    }
+    let bases: HashSet<u16> = tree
+        .items()
+        .iter()
+        .filter_map(|node| node.item.alternatives.filter(|a| a.serial == 0))
+        .map(|a| a.group)
+        .collect();
+    for node in tree.items() {
+        if node.item.kind == ItemKind::Alternative && node.item.alternatives.is_none_or(|a| !bases.contains(&a.group)) {
+            findings.push(Finding {
+                code: Code::BaseMissing,
+                oz: node.oz.clone(),
+                item_id: Some(node.item.id),
+                detail: None,
+            });
+        }
     }
     findings
 }

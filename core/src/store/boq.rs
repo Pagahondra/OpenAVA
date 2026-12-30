@@ -8,8 +8,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::{Store, affected, found, or_taken};
 use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::model::{
-    Boq, BoqId, BoqTree, Item, ItemId, ItemNode, ItemPatch, NewBoq, NewItem, OzLayout, Project, ProjectId, Section,
-    SectionId, SectionKind, SectionNode,
+    Alternatives, Boq, BoqId, BoqTree, Item, ItemId, ItemKind, ItemNode, ItemPatch, NewBoq, NewItem, OzLayout, Project,
+    ProjectId, Section, SectionId, SectionKind, SectionNode,
 };
 use crate::number::Money;
 use crate::{numbering, text};
@@ -18,7 +18,11 @@ const BOQ_COLUMNS: &str = "id, guid, project_id, name, title, level_digits, item
 const SECTION_COLUMNS: &str = "id, guid, parent_id, kind, number, title";
 const ITEM_COLUMNS: &str = "items.id, items.guid, items.section_id, items.number, items.short_text, items.long_text, \
      items.quantity_milli, items.unit, items.unit_price_milli, items.cost_group, items.catalog_entry_id, \
-     items.catalog_price_milli";
+     items.catalog_price_milli, items.kind, items.alternative_group, items.alternative_serial";
+
+/// GAEB allows no larger group and serial numbers.
+const MAX_GROUP: u16 = 999;
+const MAX_SERIAL: u8 = 9;
 
 impl Store {
     pub fn create_project(&mut self, name: &str, description: &str) -> Result<Project> {
@@ -200,10 +204,15 @@ impl Store {
             changed.unit_price = patch.unit_price.unwrap_or(changed.unit_price);
             changed.cost_group = patch.cost_group.unwrap_or(changed.cost_group);
             check_total(&changed)?;
+            if let Some(kind) = patch.kind.filter(|&kind| kind != changed.kind) {
+                changed.alternatives = alternatives_after(tx, &changed, kind)?;
+                changed.kind = kind;
+            }
 
             let updated = tx.execute(
                 "UPDATE items SET number = ?2, short_text = ?3, long_text = ?4, quantity_milli = ?5, unit = ?6,
-                                  unit_price_milli = ?7, cost_group = ?8
+                                  unit_price_milli = ?7, cost_group = ?8, kind = ?9,
+                                  alternative_group = ?10, alternative_serial = ?11
                  WHERE id = ?1",
                 params![
                     id,
@@ -213,7 +222,10 @@ impl Store {
                     changed.quantity,
                     changed.unit,
                     changed.unit_price,
-                    changed.cost_group
+                    changed.cost_group,
+                    changed.kind,
+                    changed.alternatives.map(|a| a.group),
+                    changed.alternatives.map(|a| a.serial)
                 ],
             );
             or_taken(updated, || Error::NumberTaken(changed.number.clone()))?;
@@ -224,7 +236,8 @@ impl Store {
     /// Adds a copy at the end of the same title. It keeps its link to the catalogue.
     pub fn duplicate_item(&mut self, id: ItemId) -> Result<Item> {
         self.write(|tx| {
-            let Item { section_id, short_text, long_text, quantity, unit, unit_price, cost_group, .. } = item(tx, id)?;
+            let original = item(tx, id)?;
+            let Item { section_id, short_text, long_text, quantity, unit, unit_price, cost_group, .. } = original;
             let new = NewItem { number: None, short_text, long_text, quantity, unit, unit_price, cost_group };
             let copy = insert_item(tx, section_id, &new)?;
             tx.execute(
@@ -232,6 +245,15 @@ impl Store {
                      (SELECT catalog_entry_id, catalog_price_milli FROM items WHERE id = ?2)
                  WHERE id = ?1",
                 params![copy.id, id],
+            )?;
+            // The copy of an alternative is one more alternative to the same position.
+            let alternatives = match original.alternatives {
+                Some(a) if original.kind == ItemKind::Alternative => Some(next_in_group(tx, section_id, a.group)?),
+                _ => None,
+            };
+            tx.execute(
+                "UPDATE items SET kind = ?2, alternative_group = ?3, alternative_serial = ?4 WHERE id = ?1",
+                params![copy.id, original.kind, alternatives.map(|a| a.group), alternatives.map(|a| a.serial)],
             )?;
             item(tx, copy.id)
         })
@@ -313,6 +335,50 @@ pub(super) fn insert_item(conn: &Connection, section_id: SectionId, new: &NewIte
     );
     or_taken(inserted, || Error::NumberTaken(number.clone()))?;
     item(conn, ItemId(conn.last_insert_rowid()))
+}
+
+/// The Zuordnungszahl of a position that becomes another kind. An alternative needs a position it could replace.
+fn alternatives_after(conn: &Connection, item: &Item, kind: ItemKind) -> Result<Option<Alternatives>> {
+    if kind != ItemKind::Alternative {
+        return Ok(item.alternatives.filter(|a| a.serial == 0));
+    }
+    if let Some(own) = item.alternatives {
+        let others = "SELECT count(*) FROM items JOIN sections ON sections.id = items.section_id
+                      WHERE boq_id = (SELECT boq_id FROM sections WHERE id = ?1)
+                        AND alternative_group = ?2 AND alternative_serial > 0";
+        if conn.query_row(others, params![item.section_id, own.group], |row| row.get::<_, i64>(0))? > 0 {
+            return Err(Error::HasAlternatives);
+        }
+    }
+    let sql = format!(
+        "SELECT {ITEM_COLUMNS} FROM items
+         WHERE section_id = ?1 AND number < ?2 AND kind <> 'alternative' ORDER BY number DESC LIMIT 1"
+    );
+    let base = conn.query_row(&sql, params![item.section_id, item.number], read_item).optional()?;
+    let base = base.ok_or(Error::NothingToReplace)?;
+    if let Some(shared) = base.alternatives {
+        return next_in_group(conn, item.section_id, shared.group).map(Some);
+    }
+    let sql =
+        "SELECT coalesce(max(alternative_group), 0) + 1 FROM items JOIN sections ON sections.id = items.section_id
+               WHERE boq_id = (SELECT boq_id FROM sections WHERE id = ?1)";
+    let group: u16 = conn.query_row(sql, [item.section_id], |row| row.get(0))?;
+    if group > MAX_GROUP {
+        return Err(Error::NumbersExhausted);
+    }
+    conn.execute(
+        "UPDATE items SET alternative_group = ?2, alternative_serial = 0 WHERE id = ?1",
+        params![base.id, group],
+    )?;
+    Ok(Some(Alternatives { group, serial: 1 }))
+}
+
+fn next_in_group(conn: &Connection, section: SectionId, group: u16) -> Result<Alternatives> {
+    let sql =
+        "SELECT coalesce(max(alternative_serial), 0) + 1 FROM items JOIN sections ON sections.id = items.section_id
+               WHERE boq_id = (SELECT boq_id FROM sections WHERE id = ?1) AND alternative_group = ?2";
+    let serial: u8 = conn.query_row(sql, params![section, group], |row| row.get(0))?;
+    if serial > MAX_SERIAL { Err(Error::NumbersExhausted) } else { Ok(Alternatives { group, serial }) }
 }
 
 pub(super) fn item(conn: &Connection, id: ItemId) -> Result<Item> {
@@ -421,7 +487,36 @@ fn read_item(row: &Row<'_>) -> rusqlite::Result<Item> {
         cost_group: row.get(9)?,
         catalog_entry_id: row.get(10)?,
         catalog_price: row.get(11)?,
+        kind: row.get(12)?,
+        alternatives: match (row.get(13)?, row.get(14)?) {
+            (Some(group), Some(serial)) => Some(Alternatives { group, serial }),
+            _ => None,
+        },
     })
+}
+
+impl ToSql for ItemKind {
+    fn to_sql(&self, target: Assign<'_>) -> rusqlite::Result<()> {
+        match self {
+            Self::Normal => "normal",
+            Self::Optional => "optional",
+            Self::OptionalCounted => "optional_counted",
+            Self::Alternative => "alternative",
+        }
+        .to_sql(target)
+    }
+}
+
+impl FromSql for ItemKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "normal" => Ok(Self::Normal),
+            "optional" => Ok(Self::Optional),
+            "optional_counted" => Ok(Self::OptionalCounted),
+            "alternative" => Ok(Self::Alternative),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
 }
 
 impl ToSql for SectionKind {

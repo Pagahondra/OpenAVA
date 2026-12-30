@@ -238,7 +238,9 @@ pub fn crowded() -> Store {
             cost_group: Some(CostGroup::new(331).unwrap()),
             ..NewItem::default()
         };
-        store.add_item(parent.unwrap(), &new).unwrap();
+        let id = store.add_item(parent.unwrap(), &new).unwrap().id;
+        let patch = ItemPatch { kind: Some(ItemKind::ALL[n % 4]), ..ItemPatch::default() };
+        store.update_item(id, &patch).unwrap();
     }
     let text = CatalogText {
         short_text: format!("{{Breite}} {{Höhe}} {}", long(300)),

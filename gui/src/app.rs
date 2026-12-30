@@ -8,7 +8,8 @@ use openava_core::check::Finding;
 use openava_core::din276::CostGroup;
 use openava_core::i18n::Lang;
 use openava_core::model::{
-    Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemPatch, NewItem, Project, SectionId, SectionKind,
+    Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemKind, ItemPatch, NewItem, Project, SectionId,
+    SectionKind,
 };
 use openava_core::{Quantity, Result, Store, UnitPrice};
 
@@ -49,6 +50,7 @@ pub enum Action {
     AddItem(SectionId),
     Duplicate(ItemId),
     SetCostGroup(ItemId, Option<CostGroup>),
+    SetKind(ItemId, ItemKind),
     SelectEntry(CatalogEntryId),
     SetEntryCostGroup(CatalogEntryId, Option<CostGroup>),
     Search,
@@ -306,6 +308,9 @@ impl App {
             }
             Action::SetCostGroup(id, group) => {
                 self.store.update_item(id, &ItemPatch { cost_group: Some(group), ..ItemPatch::default() })?;
+            }
+            Action::SetKind(id, kind) => {
+                self.store.update_item(id, &ItemPatch { kind: Some(kind), ..ItemPatch::default() })?;
             }
             Action::SelectEntry(id) => self.catalog_view.select(id),
             Action::SetEntryCostGroup(id, group) => self.change_entry(id, |entry| entry.cost_group = group)?,
