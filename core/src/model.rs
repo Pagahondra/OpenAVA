@@ -1,6 +1,7 @@
 //! What a project consists of.
 
 use crate::din276::CostGroup;
+use crate::i18n::{Lang, Text};
 use crate::number::{Money, Quantity, UnitPrice};
 
 macro_rules! ids {
@@ -91,6 +92,45 @@ pub struct Section {
     pub title: String,
 }
 
+/// Whether a position belongs to the sum of the offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ItemKind {
+    #[default]
+    Normal,
+    /// Bedarfsposition: priced, but not in the sum.
+    Optional,
+    /// Bedarfsposition that is in the sum nevertheless.
+    OptionalCounted,
+    /// Alternativposition: could replace another one, not in the sum.
+    Alternative,
+}
+
+impl ItemKind {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Optional, Self::OptionalCounted, Self::Alternative];
+
+    pub const fn counts(self) -> bool {
+        matches!(self, Self::Normal | Self::OptionalCounted)
+    }
+
+    pub fn name(self, lang: Lang) -> &'static str {
+        match self {
+            Self::Normal => Text::new("Normalposition", "Normal position"),
+            Self::Optional => Text::new("Bedarfsposition ohne Gesamtbetrag", "Bedarfsposition, not in the sum"),
+            Self::OptionalCounted => Text::new("Bedarfsposition mit Gesamtbetrag", "Bedarfsposition, in the sum"),
+            Self::Alternative => Text::new("Alternativposition", "Alternativposition"),
+        }
+        .get(lang)
+    }
+}
+
+/// The GAEB Zuordnungszahl, which ties alternatives to the position they could replace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alternatives {
+    pub group: u16,
+    /// 0 for the position itself, its alternatives count from 1.
+    pub serial: u8,
+}
+
 /// Position
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -105,6 +145,8 @@ pub struct Item {
     /// `None` until the position is priced. Zero is a price.
     pub unit_price: Option<UnitPrice>,
     pub cost_group: Option<CostGroup>,
+    pub kind: ItemKind,
+    pub alternatives: Option<Alternatives>,
     /// The catalogue entry the position was made from.
     pub catalog_entry_id: Option<CatalogEntryId>,
     /// The catalogue price at that moment.
@@ -142,6 +184,8 @@ pub struct ItemPatch {
     /// `Some(None)` removes the price.
     pub unit_price: Option<Option<UnitPrice>>,
     pub cost_group: Option<Option<CostGroup>>,
+    /// An alternative belongs to the last normal position before it in the same title.
+    pub kind: Option<ItemKind>,
 }
 
 /// A whole LV with sums, ready to show, check or export.
@@ -167,7 +211,7 @@ pub struct ItemNode {
     pub oz: String,
 }
 
-/// Sums of the rounded GPs.
+/// Sums of the rounded GPs of the positions that count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Sums {
     pub net: Money,
@@ -178,7 +222,7 @@ pub struct Sums {
 impl SectionNode {
     pub fn sums(&self) -> Sums {
         let items = self.items.iter().map(|node| match node.item.total() {
-            Some(net) => Sums { net, unpriced: 0 },
+            Some(net) => Sums { net: if node.item.kind.counts() { net } else { Money::ZERO }, unpriced: 0 },
             None => Sums { net: Money::ZERO, unpriced: 1 },
         });
         add_up(items.chain(self.children.iter().map(Self::sums)))
@@ -209,6 +253,15 @@ impl BoqTree {
         let mut items = Vec::new();
         self.sections.iter().for_each(|section| section.for_each_item(&mut |item| items.push(item)));
         items
+    }
+}
+
+impl BoqTree {
+    /// The position that this one could replace.
+    pub fn base_of(&self, alternative: &Item) -> Option<&ItemNode> {
+        let group = alternative.alternatives.filter(|a| a.serial > 0)?.group;
+        let base = Some(Alternatives { group, serial: 0 });
+        self.items().into_iter().find(|node| node.item.alternatives == base)
     }
 }
 

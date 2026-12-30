@@ -1,14 +1,14 @@
 //! The LV: its table, the details of the selected row, sums and checks.
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Color32, CursorIcon, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea,
-    Sense, Ui, Vec2,
+    self, Align, Button, CentralPanel, Color32, ComboBox, CursorIcon, Frame, Key, Layout, Margin, Panel, RichText,
+    ScrollArea, Sense, Ui, Vec2,
 };
 use egui_extras::{Column, TableBuilder, TableRow};
 use openava_core::check::{Finding, Severity};
 use openava_core::format_percent;
 use openava_core::i18n::{Lang, Text};
-use openava_core::model::{BoqTree, ItemId, ItemNode, SectionId, SectionKind, SectionNode};
+use openava_core::model::{BoqTree, ItemId, ItemKind, ItemNode, SectionId, SectionKind, SectionNode};
 
 use crate::app::{Action, OpenBoq, Scene, Selection};
 use crate::dialogs::Dialog;
@@ -218,7 +218,7 @@ fn table(ui: &mut Ui, open: &OpenBoq, view: &mut BoqView, scene: &mut Scene<'_>)
     rows(&open.tree.sections, 0, &mut lines);
 
     let digits = lines.iter().map(|row| row.oz().len()).max().unwrap_or(0);
-    let oz_width = (digits as f32 * 7.5 + 14.0).max(80.0);
+    let oz_width = (digits as f32 * 7.5 + 28.0).max(80.0);
 
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let mut table = TableBuilder::new(ui)
@@ -329,7 +329,15 @@ fn item_row(row: &mut TableRow<'_, '_>, node: &ItemNode, next: Option<ItemId>, s
     };
     row.col(|ui| {
         shade(ui);
-        widgets::plain(ui, RichText::new(&node.oz).color(theme::palette(ui).muted));
+        let palette = theme::palette(ui);
+        widgets::plain(ui, RichText::new(&node.oz).color(palette.muted));
+        let mark = match item.kind {
+            ItemKind::Normal => return,
+            ItemKind::Optional | ItemKind::OptionalCounted => "B",
+            ItemKind::Alternative => "A",
+        };
+        ui.add_space(6.0);
+        ui.label(RichText::new(mark).strong().color(palette.accent)).on_hover_text(item.kind.name(lang));
     });
 
     let price = item.unit_price.map(|price| price.format(lang)).unwrap_or_default();
@@ -354,10 +362,17 @@ fn item_row(row: &mut TableRow<'_, '_>, node: &ItemNode, next: Option<ItemId>, s
             }
         });
     }
-    row.col(|ui| {
+    let (_, cell) = row.col(|ui| {
         shade(ui);
-        widgets::figures(ui, total);
+        if item.kind.counts() {
+            widgets::figures(ui, total);
+        } else if !total.is_empty() {
+            widgets::figures(ui, RichText::new(format!("({total})")).color(theme::palette(ui).muted));
+        }
     });
+    if !item.kind.counts() {
+        cell.on_hover_text(texts::NOT_IN_SUM.get(lang));
+    }
     row.col(|ui| {
         shade(ui);
         if let Some(group) = item.cost_group {
@@ -422,6 +437,23 @@ fn item_details(ui: &mut Ui, open: &OpenBoq, node: &ItemNode, scene: &mut Scene<
     };
     field(ui, scene, ItemField::Number, Look::Line, texts::NUMBER, &item.number);
     field(ui, scene, ItemField::ShortText, Look::Lines(2), texts::SHORT_TEXT, &item.short_text);
+    let caption = widgets::caption(ui, texts::ITEM_KIND.get(lang));
+    let mut kind = item.kind;
+    let combo = ComboBox::from_id_salt("kind").width(ui.available_width()).truncate();
+    let combo = combo.selected_text(kind.name(lang)).show_ui(ui, |ui| {
+        for choice in ItemKind::ALL {
+            ui.selectable_value(&mut kind, choice, choice.name(lang));
+        }
+    });
+    combo.response.labelled_by(caption.id);
+    if kind != item.kind {
+        scene.actions.push(Action::SetKind(item.id, kind));
+    }
+    if let Some(base) = open.tree.base_of(item) {
+        let text = format!("{} {} {}", texts::ALTERNATIVE_TO.get(lang), base.oz, base.item.short_text);
+        ui.add(egui::Label::new(widgets::muted(ui, &text)).truncate());
+    }
+    ui.add_space(4.0);
     if let Some(group) = widgets::cost_group(ui, lang, item.cost_group) {
         scene.actions.push(Action::SetCostGroup(item.id, group));
     }

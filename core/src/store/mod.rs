@@ -17,8 +17,11 @@ use crate::text::fold;
 
 /// Marks the file as ours: "OAVA".
 const APPLICATION_ID: i32 = 0x4F41_5641;
-const MIGRATIONS: &[&str] =
-    &[include_str!("../../migrations/0001_initial.sql"), include_str!("../../migrations/0002_offers.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_initial.sql"),
+    include_str!("../../migrations/0002_offers.sql"),
+    include_str!("../../migrations/0003_item_kinds.sql"),
+];
 
 /// How long to wait for another process before giving up.
 const PATIENCE: Duration = Duration::from_secs(5);

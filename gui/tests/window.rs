@@ -474,3 +474,27 @@ fn an_added_ending_replaces_nothing() {
     assert!(std::fs::read(&existing).unwrap().starts_with(b"%PDF-"));
     std::fs::remove_file(&existing).unwrap();
 }
+
+#[test]
+fn an_alternative_leaves_the_sum() {
+    let mut w = window(small());
+    enter(&mut w, "EP € 01.0020", "10");
+    w.get_by_label("700,00 €");
+    w.get_by_label("01.0020").click();
+    w.run();
+    let choose_kind = |w: &mut Window, from: &str, to: &str| {
+        w.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some(from)).click();
+        w.run();
+        press(w, to);
+    };
+    choose_kind(&mut w, "Normalposition", "Alternativposition");
+    w.get_by_label("500,00 €");
+    w.get_by_label("(200,00)");
+    w.get_by_label("Alternative zu 01.0010 Wand 24 cm");
+
+    // The first position is the one that could be replaced.
+    w.get_by_label("01.0010").click();
+    w.run();
+    choose_kind(&mut w, "Normalposition", "Alternativposition");
+    w.get_by_label("Zu dieser Position gibt es Alternativen; sie kann nicht selbst eine sein");
+}

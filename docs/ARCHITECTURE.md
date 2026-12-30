@@ -171,7 +171,10 @@ Each feature adds its own migration:
    them when present.
 5. **Licence: MIT OR Apache-2.0**, the same as BIMCraft, so code can move between
    the two projects.
-6. **i18n** is a compile-time catalogue: a message without a translation does not build.
+6. **Alternatives use GAEB's Zuordnungszahl**: a position and its alternatives share a group, the position
+   has serial 0. Sums leave out alternatives and Bedarfspositionen without Gesamtbetrag; their GP is
+   shown in brackets.
+7. **i18n** is a compile-time catalogue: a message without a translation does not build.
 
 ## Prior art
 

@@ -71,7 +71,9 @@ fn crowded(pattern: &str, levels: usize) -> (Store, BoqId) {
             unit_price: (n % 5 > 0).then(|| UnitPrice::parse("987.654").unwrap()),
             ..NewItem::default()
         };
-        store.add_item(parent.unwrap(), &new).unwrap();
+        let id = store.add_item(parent.unwrap(), &new).unwrap().id;
+        let patch = ItemPatch { kind: Some(ItemKind::ALL[n % 4]), ..ItemPatch::default() };
+        store.update_item(id, &patch).unwrap();
     }
     let offer = Offer {
         number: words(pattern, 40),

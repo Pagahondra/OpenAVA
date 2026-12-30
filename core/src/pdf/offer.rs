@@ -4,7 +4,7 @@ use super::sheet::{Fonts, HEIGHT, LEFT, Page, RIGHT, Sheets, Style, mm};
 use crate::date::format_date;
 use crate::error::Result;
 use crate::i18n::{Lang, Text};
-use crate::model::{BoqTree, Company, ItemNode, Offer, Project, SectionKind, SectionNode, Sums};
+use crate::model::{BoqTree, Company, ItemKind, ItemNode, Offer, Project, SectionKind, SectionNode, Sums};
 use crate::number::{Money, format_percent};
 
 const BODY: Style = Style::plain(10.0);
@@ -42,6 +42,11 @@ const UNPRICED_MANY: Text =
     Text::new("Positionen ohne Preis sind nicht enthalten.", "positions without a price are excluded.");
 const PAGE: Text = Text::new("Seite", "Page");
 const PAGE_OF: Text = Text::new("von", "of");
+const OPTIONAL: Text =
+    Text::new("Bedarfsposition, nicht in der Summe enthalten", "optional, not included in the total");
+const OPTIONAL_COUNTED: Text = Text::new("Bedarfsposition, in der Summe enthalten", "optional, included in the total");
+const ALTERNATIVE_TO: Text = Text::new("Alternative zu Position", "alternative to position");
+const NOT_IN_SUM: Text = Text::new("nicht in der Summe enthalten", "not included in the total");
 /// Stands where a position has no price.
 const NO_PRICE: &str = "–";
 
@@ -107,7 +112,14 @@ fn columns(content: &Content<'_>, sheets: &mut Sheets) -> Columns {
     let oz = widest(OZ, CELL_BOLD, &mut items.iter().map(|node| node.oz.clone()).chain(sections));
     let total = widest(GP, CELL_BOLD, &mut [tree.sums().net, tree.gross()].iter().map(|sum| sum.format(lang)));
     // A discount can make a single amount longer than the sum.
-    let single = widest(GP, CELL, &mut items.iter().filter_map(|node| node.item.total()).map(|t| t.format(lang)));
+    let single = widest(
+        GP,
+        CELL,
+        &mut items
+            .iter()
+            .filter_map(|node| node.item.total().map(|t| (node.item.kind, t)))
+            .map(|(kind, t)| amount(kind, t, lang)),
+    );
     let price = widest(EP, CELL, &mut items.iter().filter_map(|node| node.item.unit_price).map(|p| p.format(lang)));
     let unit = widest(UNIT, CELL, &mut items.iter().map(|node| node.item.unit.clone()));
     let quantity = widest(QUANTITY, CELL, &mut items.iter().map(|node| node.item.quantity.format(lang)));
@@ -117,6 +129,11 @@ fn columns(content: &Content<'_>, sheets: &mut Sheets) -> Columns {
     let quantity_right = unit - GAP * 0.6;
     let text_right = quantity_right - quantity - GAP;
     Columns { text: LEFT + oz + GAP, text_right, quantity_right, unit, price_right }
+}
+
+/// In brackets if it is not part of the sum.
+fn amount(kind: ItemKind, total: Money, lang: Lang) -> String {
+    if kind.counts() { total.format(lang) } else { format!("({})", total.format(lang)) }
 }
 
 fn numbers_of(section: &SectionNode, numbers: &mut Vec<String>) {
@@ -344,7 +361,19 @@ impl Layout<'_> {
         } else {
             Vec::new()
         };
-        let together = short.len().min(3) as f32 * CELL.leading() + long.len().min(2) as f32 * LONG_TEXT.leading();
+        // Said where the amount in brackets might surprise.
+        let note = match item.kind {
+            ItemKind::Normal => String::new(),
+            ItemKind::OptionalCounted => self.say(OPTIONAL_COUNTED).to_owned(),
+            ItemKind::Optional => self.say(OPTIONAL).to_owned(),
+            ItemKind::Alternative => match self.content.tree.base_of(item) {
+                Some(base) => format!("{} {}, {}", self.say(ALTERNATIVE_TO), base.oz, self.say(NOT_IN_SUM)),
+                None => format!("{}, {}", item.kind.name(lang), self.say(NOT_IN_SUM)),
+            },
+        };
+        let note = if note.is_empty() { Vec::new() } else { self.sheets.fonts.wrap(&note, SMALL, price - x) };
+        let together =
+            (short.len().min(3) + note.len()) as f32 * CELL.leading() + long.len().min(2) as f32 * LONG_TEXT.leading();
         self.headings(headings, together);
         self.need(together);
 
@@ -355,10 +384,10 @@ impl Layout<'_> {
         self.sheets.write(unit, y, &unit_text, CELL);
         let price_text = item.unit_price.map_or_else(|| NO_PRICE.to_owned(), |price| price.format(lang));
         self.sheets.write_right(price, y, &price_text, CELL);
-        let total = item.total().map_or_else(|| NO_PRICE.to_owned(), |total| total.format(lang));
+        let total = item.total().map_or_else(|| NO_PRICE.to_owned(), |total| amount(item.kind, total, lang));
         self.sheets.write_right(RIGHT, y, &total, CELL);
 
-        for (lines, style) in [(short, CELL_BOLD), (long, LONG_TEXT)] {
+        for (lines, style) in [(short, CELL_BOLD), (note, SMALL), (long, LONG_TEXT)] {
             for (n, line) in lines.iter().enumerate() {
                 // The first line stands beside the figures, which are already written.
                 if n > 0 || style != CELL_BOLD {

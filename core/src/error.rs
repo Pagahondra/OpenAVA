@@ -25,6 +25,10 @@ pub enum Error {
     SectionHasItems,
     SectionHasSubsections,
     LotNotOnTopLevel,
+    /// There is no position before it that an alternative could replace.
+    NothingToReplace,
+    /// Others are alternatives to this position.
+    HasAlternatives,
     LotsAndTitlesMixed,
     TooDeep,
     /// An offer needs a sender.
@@ -225,6 +229,14 @@ impl Error {
             Self::SectionHasSubsections => Text::new(
                 "Der Titel enthält Untertitel; Positionen gehören in die unterste Ebene",
                 "the section holds subsections; items belong on the lowest level",
+            ),
+            Self::NothingToReplace => Text::new(
+                "Vor dieser Position steht im Titel keine, zu der sie eine Alternative sein könnte",
+                "no position before it in the title that it could be an alternative to",
+            ),
+            Self::HasAlternatives => Text::new(
+                "Zu dieser Position gibt es Alternativen; sie kann nicht selbst eine sein",
+                "the position has alternatives and cannot be one itself",
             ),
             Self::LotNotOnTopLevel => {
                 Text::new("Lose sind nur auf der obersten Ebene erlaubt", "lots are only allowed on the top level")

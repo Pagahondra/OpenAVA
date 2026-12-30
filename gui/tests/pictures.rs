@@ -31,6 +31,14 @@ fn all_views() {
     window.key_press(eframe::egui::Key::Tab);
     window.run();
     picture(&mut window, "3-refused");
+    for (oz, kind) in [("01.0020", "Bedarfsposition ohne Gesamtbetrag"), ("03.0020", "Alternativposition")] {
+        window.get_by_label(oz).click();
+        window.run();
+        window.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("Normalposition")).click();
+        window.run();
+        press(&mut window, kind);
+    }
+    picture(&mut window, "12-kinds");
     press(&mut window, "Aus Katalog …");
     window.get_by_role_and_label(Role::Button, "Stahlbetonwand C25/30, Dicke {Dicke} cm 118,70 € / m²").click();
     window.run();

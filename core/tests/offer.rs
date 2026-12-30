@@ -180,6 +180,26 @@ fn what_is_left_out_on_purpose() {
 }
 
 #[test]
+fn what_does_not_count_is_in_brackets() {
+    let (mut store, boq) = example();
+    let items: Vec<ItemId> = store.boq_tree(boq).unwrap().items().iter().map(|node| node.item.id).collect();
+    for (item, kind) in [(1, ItemKind::Alternative), (3, ItemKind::Optional), (4, ItemKind::OptionalCounted)] {
+        store.update_item(items[item], &ItemPatch { kind: Some(kind), ..ItemPatch::default() }).unwrap();
+    }
+    let Some(pages) = pages("kinds", &offer_pdf(&store, boq, Lang::De).unwrap()) else { return };
+    let text = pages.join(" ");
+    for expected in [
+        "01.0020 Baugrubenaushub 418,000 m³ 18,45 (7.712,10) Alternative zu Position 01.0010, nicht in der Summe enthalten",
+        "1.980,00 (3.682,80) Bedarfsposition, nicht in der Summe enthalten",
+        "Bedarfsposition, in der Summe enthalten",
+        // 105.428,90 - 7.712,10 - 3.682,80
+        "Angebotssumme netto 94.034,00 €",
+    ] {
+        assert!(text.contains(expected), "{expected:?} is missing in: {text}");
+    }
+}
+
+#[test]
 fn the_same_offer_gives_the_same_file() {
     let (store, boq) = example();
     let pdf = offer_pdf(&store, boq, Lang::De).unwrap();

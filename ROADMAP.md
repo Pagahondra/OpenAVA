@@ -36,7 +36,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
       per Titel, VAT, page numbers
 - [ ] **GAEB import** of a tender (X83, versions 3.2 and 3.3). What OpenAVA cannot represent is named, never
       dropped silently
-- [ ] **Bedarfs- and Alternativpositionen**, because tenders contain them: priced, but not part of the sum
+- [x] **Bedarfs- and Alternativpositionen**, because tenders contain them: priced, but not part of the sum
 - [ ] **GAEB export**: the priced offer (X84) and an LV of one's own (X83)
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
