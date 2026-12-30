@@ -1,0 +1,62 @@
+//! Renders the window to pictures, for looking at it without a screen:
+//! `OPENAVA_PICTURES=<folder> cargo test -p openava-gui --test pictures -- --ignored`
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use eframe::egui::{Theme, accesskit::Role};
+use egui_kittest::kittest::Queryable;
+use std::path::PathBuf;
+
+fn picture(window: &mut Window, name: &str) {
+    let folder = PathBuf::from(std::env::var_os("OPENAVA_PICTURES").unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    window.render().unwrap().save(folder.join(format!("{name}.png"))).unwrap();
+}
+
+#[test]
+#[ignore = "writes pictures; needs OPENAVA_PICTURES"]
+fn all_views() {
+    let mut window = window(large());
+    window.ctx.set_theme(Theme::Light);
+    window.run();
+    press(&mut window, "LV 01  Rohbauarbeiten");
+    picture(&mut window, "1-lv");
+    window.get_by_label("Kurztext 02.02.0010").click();
+    window.run();
+    press(&mut window, "Prüfung: 1 Fehler, 1 Warnung, 1 Hinweis");
+    picture(&mut window, "2-position");
+    write(&mut window, "EP € 03.0020", "12.5");
+    window.key_press(eframe::egui::Key::Tab);
+    window.run();
+    picture(&mut window, "3-refused");
+    press(&mut window, "Aus Katalog …");
+    window.get_by_role_and_label(Role::Button, "Stahlbetonwand C25/30, Dicke {Dicke} cm 118,70 € / m²").click();
+    window.run();
+    picture(&mut window, "4-insert");
+    press(&mut window, "Abbrechen");
+    press(&mut window, "Katalog");
+    window.get_by_label("Betonstahl B500B").click();
+    window.run();
+    picture(&mut window, "5-catalogue");
+    window.ctx.set_theme(Theme::Dark);
+    press(&mut window, "Leistungsverzeichnis");
+    picture(&mut window, "6-dark");
+    window.set_size(eframe::egui::vec2(900.0, 520.0));
+    window.run();
+    picture(&mut window, "7-small");
+
+    let mut window = common::window(crowded());
+    window.ctx.set_theme(Theme::Light);
+    window.set_size(eframe::egui::vec2(1100.0, 700.0));
+    window.run();
+    window.get_by_label("01.01.01.01.0010").click();
+    window.run();
+    picture(&mut window, "8-crowded");
+    press(&mut window, "Aus Katalog …");
+    write(&mut window, "Suchen", "breite");
+    window.get_by(|n| n.label().is_some_and(|l| l.starts_with("{Breite}"))).click();
+    window.run();
+    picture(&mut window, "9-crowded-dialog");
+}

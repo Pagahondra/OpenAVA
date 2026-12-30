@@ -20,6 +20,11 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 
+# Nobody steps through the dependencies, and without their debug data a build needs
+# much less memory and disk space.
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 strip = true

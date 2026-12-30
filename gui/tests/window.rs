@@ -1,0 +1,345 @@
+//! Work in the window from the first project to the priced LV. All data is invented.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use eframe::App as _;
+use eframe::egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::kittest::Queryable;
+use openava_core::din276::CostGroup;
+use openava_core::model::*;
+use openava_core::{Money, Store};
+
+#[test]
+fn from_nothing_to_a_priced_lv() {
+    let mut w = window(Store::open_in_memory().unwrap());
+    press(&mut w, "Neues Projekt");
+    write(&mut w, "Name", "Musterhaus");
+    press(&mut w, "Anlegen");
+
+    press(&mut w, "Menü für Musterhaus");
+    press(&mut w, "Neues LV");
+    assert_eq!(value(&w, "Name"), "LV 01");
+    // Enter confirms a dialog.
+    enter(&mut w, "Bezeichnung", "Rohbau");
+
+    press(&mut w, "+ Titel");
+    enter(&mut w, "Titel 01", "Mauerarbeiten");
+    press(&mut w, "+ Position");
+    enter(&mut w, "Kurztext 01.0010", "Wand 24 cm");
+    enter(&mut w, "Menge 01.0010", "12,5");
+    enter(&mut w, "Einheit 01.0010", "m²");
+    enter(&mut w, "EP € 01.0010", "1.080,00");
+
+    let tree = tree(&w);
+    assert_eq!(tree.sections[0].section.title, "Mauerarbeiten");
+    let item = &tree.sections[0].items[0].item;
+    assert_eq!((item.short_text.as_str(), item.unit.as_str()), ("Wand 24 cm", "m²"));
+    // 12.5 × 1080 = 13500; 19 % of it 2565
+    assert_eq!(item.total(), Some(Money::from_cents(1_350_000)));
+    for shown in ["13.500,00 €", "2.565,00 €", "16.065,00 €"] {
+        w.get_by_label(shown);
+    }
+}
+
+#[test]
+fn enter_goes_down_the_column() {
+    let mut w = window(small());
+    enter(&mut w, "EP € 01.0010", "51");
+    // The cursor is in the next price, and typing replaces what is there.
+    w.get_by(|n| n.role() == Role::TextInput && n.is_focused()).type_text("30,5");
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    let prices: Vec<_> = tree(&w).items().iter().map(|i| i.item.unit_price).collect();
+    assert_eq!(prices, [Some(price("51")), Some(price("30,50"))]);
+}
+
+#[test]
+fn what_the_core_refuses_stays_visible_until_corrected() {
+    let mut w = window(small());
+    enter(&mut w, "EP € 01.0010", "12.5");
+    assert_eq!(value(&w, "EP € 01.0010"), "12.5");
+    assert_eq!(tree(&w).items()[0].item.unit_price, Some(price("50")));
+    w.get_by_label("Einheitspreis: ist keine gültige Zahl");
+
+    // Work goes on elsewhere, and the wrong price is not forgotten.
+    enter(&mut w, "Menge 01.0020", "7");
+    assert_eq!(value(&w, "EP € 01.0010"), "12.5");
+
+    enter(&mut w, "EP € 01.0010", "12,5");
+    assert_eq!(value(&w, "EP € 01.0010"), "12,50");
+    assert_eq!(tree(&w).items()[0].item.unit_price, Some(price("12,50")));
+    assert!(w.query_by_label("Einheitspreis: ist keine gültige Zahl").is_none());
+}
+
+#[test]
+fn escape_gives_up_the_input() {
+    let mut w = window(small());
+    write(&mut w, "Kurztext 01.0010", "Unsinn");
+    w.key_press(Key::Escape);
+    w.run();
+    assert_eq!(value(&w, "Kurztext 01.0010"), "Wand 24 cm");
+    assert_eq!(tree(&w).items()[0].item.short_text, "Wand 24 cm");
+}
+
+#[test]
+fn an_emptied_price_is_no_price() {
+    let mut w = window(small());
+    write(&mut w, "EP € 01.0010", "x");
+    w.key_press(Key::Backspace);
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(tree(&w).items()[0].item.unit_price, None);
+    w.get_by_label("2 Positionen ohne Preis");
+}
+
+#[test]
+fn nothing_typed_is_lost_when_leaving() {
+    // To the catalogue …
+    let mut w = window(small());
+    write(&mut w, "Kurztext 01.0010", "Wand 30 cm");
+    press(&mut w, "Katalog");
+    assert_eq!(tree(&w).items()[0].item.short_text, "Wand 30 cm");
+
+    // … by selecting another row, with a text of the details …
+    press(&mut w, "Leistungsverzeichnis");
+    write(&mut w, "Langtext", "Mauerwerk herstellen");
+    w.get_by_label("01.0020").click();
+    w.run();
+    assert_eq!(value(&w, "Langtext"), "");
+    assert_eq!(tree(&w).items()[0].item.long_text, "Mauerwerk herstellen");
+
+    // … by closing the window.
+    write(&mut w, "Menge 01.0020", "33");
+    w.state_mut().on_exit();
+    assert_eq!(tree(&w).items()[1].item.quantity, quantity("33"));
+}
+
+#[test]
+fn a_refused_text_keeps_the_lv_open_once() {
+    let mut w = window(small());
+    write(&mut w, "Einheit 01.0010", "Stück");
+    press(&mut w, "Katalog");
+    w.get_by_label("Einheit: höchstens 4 Zeichen erlaubt");
+    assert_eq!(value(&w, "Einheit 01.0010"), "Stück");
+    // Whoever insists may go.
+    press(&mut w, "Katalog");
+    assert_eq!(value(&w, "Suchen"), "");
+}
+
+#[test]
+fn changes_from_outside_appear_without_disturbing() {
+    let folder = std::env::temp_dir().join(format!("openava-gui-test-{}", std::process::id()));
+    let path = folder.join("test.db");
+    let mut other = Store::open(&path).unwrap();
+    let project = other.create_project("Musterhaus", "").unwrap();
+    let boq = other.create_boq(project.id, &NewBoq::new("LV 01", "Rohbau")).unwrap();
+    let title = other.add_section(boq.id, None, SectionKind::Title, None, "Titel").unwrap();
+    let item = other.add_item(title.id, &NewItem { short_text: "Wand".into(), ..NewItem::default() }).unwrap();
+
+    let mut w = window(Store::open(&path).unwrap());
+    write(&mut w, "Kurztext 01.0010", "Wand, verputzt");
+    let patch = ItemPatch { unit_price: Some(Some(price("42"))), ..ItemPatch::default() };
+    other.update_item(item.id, &patch).unwrap();
+    other.add_item(title.id, &NewItem { short_text: "Decke".into(), ..NewItem::default() }).unwrap();
+    w.run_steps(30);
+    assert_eq!(value(&w, "Kurztext 01.0020"), "Decke");
+    assert_eq!(value(&w, "Kurztext 01.0010"), "Wand, verputzt");
+    w.key_press(Key::Enter);
+    w.run();
+    let item = other.item(item.id).unwrap();
+    assert_eq!((item.short_text.as_str(), item.unit_price), ("Wand, verputzt", Some(price("42"))));
+
+    // Even the open LV may disappear.
+    other.delete_project(project.id).unwrap();
+    w.run_steps(30);
+    w.get_by_label("Noch kein Projekt");
+    drop((w, other));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn deleting_asks_first() {
+    let mut w = window(small());
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "Löschen");
+    w.get_by_label("Position 01.0010 Wand 24 cm");
+    // Enter must not destroy anything.
+    w.key_press(Key::Enter);
+    w.run();
+    press(&mut w, "Abbrechen");
+    assert_eq!(tree(&w).items().len(), 2);
+
+    press(&mut w, "Löschen");
+    press_last(&mut w, "Löschen");
+    assert_eq!(tree(&w).items().len(), 1);
+}
+
+#[test]
+fn a_dialog_with_a_wrong_answer_stays_open() {
+    let mut w = window(small());
+    press(&mut w, "Menü für Musterhaus");
+    press(&mut w, "Neues LV");
+    write(&mut w, "Bezeichnung", "Ausbau");
+    write(&mut w, "Name", "LV 01");
+    press(&mut w, "Anlegen");
+    w.get_by_label("Im Projekt gibt es schon ein LV „LV 01“");
+    write(&mut w, "Name", "LV 02");
+    write(&mut w, "Umsatzsteuer %", "neunzehn");
+    press(&mut w, "Anlegen");
+    w.get_by_label("Umsatzsteuer: ist keine gültige Zahl");
+    write(&mut w, "Umsatzsteuer %", "0");
+    press(&mut w, "Anlegen");
+    w.get_by_role_and_label(Role::Button, "LV 02  Ausbau");
+    w.get_by_label("USt. 0 %");
+}
+
+#[test]
+fn titles_lots_and_positions_go_where_expected() {
+    let mut w = window(Store::open_in_memory().unwrap());
+    press(&mut w, "Neues Projekt");
+    enter(&mut w, "Name", "Musterhaus");
+    press(&mut w, "Menü für Musterhaus");
+    press(&mut w, "Neues LV");
+    enter(&mut w, "Bezeichnung", "Rohbau");
+
+    press(&mut w, "+ Los");
+    press(&mut w, "+ Titel"); // in the selected Los
+    press(&mut w, "+ Titel"); // next to the selected title
+    press(&mut w, "+ Untertitel");
+    press(&mut w, "+ Position");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    w.run();
+    let tree = tree(&w);
+    assert_eq!(tree.sections[0].section.kind, SectionKind::Lot);
+    let titles: Vec<_> = tree.sections[0].children.iter().map(|node| node.oz.as_str()).collect();
+    assert_eq!(titles, ["01.01", "01.02"]);
+    let items: Vec<_> = tree.items().iter().map(|node| node.oz.clone()).collect();
+    assert_eq!(items, ["01.02.01.0010", "01.02.01.0020", "01.02.01.0030"]);
+}
+
+#[test]
+fn a_cost_group_is_found_and_set() {
+    let mut w = window(small());
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "Kostengruppe (DIN 276): Keine");
+    write(&mut w, "Nummer oder Bezeichnung", "tragende außen");
+    press(&mut w, "331 Tragende Außenwände");
+    assert_eq!(tree(&w).items()[0].item.cost_group, Some(CostGroup::new(331).unwrap()));
+    w.get_by_label("331");
+}
+
+#[test]
+fn a_finding_leads_to_its_position() {
+    let mut w = window(small());
+    press(&mut w, "Prüfung: 1 Warnung, 2 Hinweise");
+    press(&mut w, "Warnung  01.0020  Der Einheitspreis fehlt");
+    w.get_by_label("Position 01.0020");
+}
+
+#[test]
+fn from_the_catalogue_with_placeholders() {
+    let mut store = small();
+    let text = CatalogText { short_text: "Estrich {Dicke} mm".into(), unit: "m²".into(), ..CatalogText::default() };
+    let new = NewCatalogPrice {
+        price: price("21,50"),
+        valid_from: None,
+        source: PriceSource::Calculation,
+        note: String::new(),
+    };
+    store.add_catalog_entry(&text, Some(&new)).unwrap();
+    let mut w = window(store);
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "Aus Katalog …");
+    write(&mut w, "Suchen", "estri");
+    press(&mut w, "Estrich {Dicke} mm 21,50 € / m²");
+    write(&mut w, "Dicke", "65");
+    w.get_by_label("Estrich 65 mm");
+    write(&mut w, "Menge (m²)", "viel");
+    press(&mut w, "Einfügen");
+    w.get_by_label("Menge: ist keine gültige Zahl");
+    enter(&mut w, "Menge (m²)", "80");
+    let tree = tree(&w);
+    let item = &tree.items()[2].item;
+    assert_eq!((item.short_text.as_str(), item.quantity), ("Estrich 65 mm", quantity("80")));
+    assert_eq!(item.unit_price, Some(price("21,50")));
+    // The new position is selected.
+    w.get_by_label("Position 01.0030");
+}
+
+#[test]
+fn a_position_goes_to_the_catalogue_and_gets_new_prices() {
+    let mut w = window(small());
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "In den Katalog übernehmen …");
+    enter(&mut w, "Gewerk", "Mauerarbeiten");
+    press(&mut w, "Katalog");
+    write(&mut w, "Langtext", "Mauerwerk aus {Stein}");
+    press(&mut w, "+ Preis");
+    write(&mut w, "Einheitspreis €", "49,90");
+    write(&mut w, "Gültig ab", "30.02.2024");
+    press(&mut w, "Anlegen");
+    w.get_by_label("Datum: ist kein gültiges Datum");
+    write(&mut w, "Gültig ab", "1.3.2024");
+    press(&mut w, "Anlegen");
+
+    let store = w.state().store();
+    let entry = store.search_catalog("", 10).unwrap().remove(0);
+    assert_eq!((entry.trade.as_str(), entry.long_text.as_str()), ("Mauerarbeiten", "Mauerwerk aus {Stein}"));
+    assert_eq!(entry.price, Some(price("50")));
+    let prices = store.catalog_prices(entry.id).unwrap();
+    assert_eq!((prices.len(), prices[1].valid_from.as_str()), (2, "2024-03-01"));
+
+    press(&mut w, "Preis löschen 01.03.2024");
+    press_last(&mut w, "Löschen");
+    assert_eq!(w.state().store().catalog_prices(entry.id).unwrap().len(), 1);
+}
+
+#[test]
+fn english_uses_its_own_notation() {
+    let mut w = window(small());
+    press(&mut w, "DE");
+    assert_eq!(value(&w, "Quantity 01.0010"), "10");
+    enter(&mut w, "EP € 01.0010", "1234.5");
+    assert_eq!(value(&w, "EP € 01.0010"), "1234.50");
+    assert_eq!(tree(&w).items()[0].item.unit_price, Some(price("1.234,50")));
+}
+
+/// The smallest window, the largest texts: nothing may overlap or panic.
+#[test]
+fn a_small_window_still_shows_the_sums() {
+    let mut w = window(large());
+    w.set_size(eframe::egui::vec2(900.0, 520.0));
+    w.run();
+    press(&mut w, "LV 01  Rohbauarbeiten");
+    let net = w.get_by_label("Netto").rect();
+    let check = w.get_by_label("Prüfung: 1 Fehler, 1 Warnung, 1 Hinweis").rect();
+    assert!(check.right() <= net.left(), "{check} {net}");
+    assert!(w.get_by_label("71.364,51 €").rect().right() <= 900.0);
+}
+
+/// Enter on a hit picks it. It must not insert it before the questions are answered.
+#[test]
+fn picking_by_keyboard_does_not_confirm() {
+    let mut w = window(large());
+    press(&mut w, "LV 01  Rohbauarbeiten");
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "Aus Katalog …");
+    w.get_by_role_and_label(Role::Button, "Fundamentbeton C25/30 214,00 € / m³").focus();
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(value(&w, "Menge (m³)"), "");
+    enter(&mut w, "Menge (m³)", "3");
+    assert_eq!(value(&w, "Menge 01.0030"), "3,000");
+}

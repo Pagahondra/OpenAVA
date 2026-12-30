@@ -3,13 +3,25 @@
 Native open-source software for *Ausschreibung, Vergabe und Abrechnung* (AVA),
 written in Rust.
 
-> Status: early development. There is no application to use yet. See [docs/PLAN.md](docs/PLAN.md).
+> Status: early development. LVs can be written, priced and checked, but not yet printed
+> or exported. See [docs/PLAN.md](docs/PLAN.md).
 
-What exists so far is the core: LVs with titles and positions, exact price calculation,
-a catalogue of reusable texts with dated prices, DIN 276 cost groups and checks. A small
-invented example shows it:
+What works so far, in a native window:
 
-    cargo run -p openava-core --example demo
+- projects and LVs with Lose, Titel and positions, edited in a table
+- exact price calculation with VAT, sums per Titel
+- a catalogue of reusable texts with placeholders and dated prices
+- DIN 276 cost groups, and checks that lead to the position concerned
+
+## Try it
+
+With [Rust](https://rustup.rs) installed:
+
+    cargo run --release -p openava-gui
+
+The first build takes a few minutes. If memory is short, add `-j 4`. The data is kept in
+one file, on Linux `~/.local/share/openava/openava.db`; `OPENAVA_DB` or a path as argument
+chooses another one. The interface is German; the button at the top right switches to English.
 
 OpenAVA is an independent project. It is not affiliated with RIB Software; iTWO is
 mentioned in the plan only as a benchmark for features.

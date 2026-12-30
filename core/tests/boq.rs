@@ -172,3 +172,46 @@ fn names_follow_the_gaeb_limits() {
     let twice = store.create_boq(project, &NewBoq::new(" LV ", "Titel"));
     assert!(matches!(twice, Err(Error::NameTaken(_))));
 }
+
+#[test]
+fn projects_and_lvs_can_be_renamed() {
+    let (mut store, boq) = store();
+    let project = store.projects().unwrap()[0].id;
+    let renamed = store.update_project(project, " Neubau  Halle ", "Halle 3").unwrap();
+    assert_eq!((renamed.name.as_str(), renamed.description.as_str()), ("Neubau Halle", "Halle 3"));
+    assert!(store.update_project(project, " ", "").is_err());
+    assert!(matches!(store.update_project(ProjectId(99), "x", ""), Err(Error::NotFound(Entity::Project))));
+
+    let other = store.create_boq(project, &NewBoq::new("LV 02", "Ausbau")).unwrap().id;
+    let taken = store.update_boq(other, "LV 01", "Ausbau", 1_900);
+    assert!(matches!(taken, Err(Error::NameTaken(name)) if name == "LV 01"));
+    assert!(matches!(store.update_boq(boq, "LV 01", "x", 10_001), Err(Error::Invalid(Field::Vat, _))));
+    assert!(matches!(store.update_boq(BoqId(99), "LV", "x", 0), Err(Error::NotFound(Entity::Boq))));
+
+    // Reverse charge: no VAT.
+    let title = title(&mut store, boq, None, "Titel");
+    store.add_item(title, &item("Wand", "2", Some("10"))).unwrap();
+    store.update_boq(boq, "LV 01a", "Rohbau", 0).unwrap();
+    let tree = store.boq_tree(boq).unwrap();
+    assert_eq!(tree.boq.name, "LV 01a");
+    assert_eq!(tree.gross(), Money::from_cents(2_000));
+}
+
+#[test]
+fn a_copy_gets_its_own_number() {
+    let (mut store, boq) = store();
+    let title = title(&mut store, boq, None, "Titel");
+    let new = NewItem {
+        long_text: "Langtext".into(),
+        cost_group: Some(CostGroup::new(331).unwrap()),
+        ..item("Wand", "2", Some("10"))
+    };
+    let original = store.add_item(title, &new).unwrap();
+    let copy = store.duplicate_item(original.id).unwrap();
+    assert_ne!(copy.id, original.id);
+    assert_ne!(copy.guid, original.guid);
+    assert_eq!(copy.number, "0020");
+    let same = Item { id: original.id, guid: original.guid.clone(), number: original.number.clone(), ..copy };
+    assert_eq!(same, original);
+    assert!(matches!(store.duplicate_item(ItemId(99)), Err(Error::NotFound(Entity::Item))));
+}

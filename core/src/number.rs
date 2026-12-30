@@ -9,6 +9,7 @@ use std::fmt;
 use rusqlite::types::{Assign, FromSql, FromSqlResult, ToSql, ValueRef};
 
 use crate::error::{Error, Field, Problem, Result};
+use crate::i18n::Lang;
 
 macro_rules! scaled {
     ($(#[$doc:meta])* $name:ident, decimals $decimals:literal, at_least $min:literal, german $de:literal) => {
@@ -27,6 +28,14 @@ macro_rules! scaled {
             /// German notation with thousands separators.
             pub fn to_de(self) -> String {
                 format_scaled(self.0, $decimals, $de, ',', Some('.'))
+            }
+
+            /// The notation a person expects in this language.
+            pub fn format(self, lang: Lang) -> String {
+                match lang {
+                    Lang::De => self.to_de(),
+                    Lang::En => self.to_string(),
+                }
             }
         }
 
@@ -86,6 +95,14 @@ impl Quantity {
     pub fn parse_de(text: &str) -> Result<Self> {
         Self::from_milli(parse_scaled(text, 3, ',', Some('.')).map_err(|p| Error::Invalid(Field::Quantity, p))?)
     }
+
+    /// Reads what [`Self::format`] writes.
+    pub fn parse_in(text: &str, lang: Lang) -> Result<Self> {
+        match lang {
+            Lang::De => Self::parse_de(text),
+            Lang::En => Self::parse(text),
+        }
+    }
 }
 
 impl UnitPrice {
@@ -104,6 +121,14 @@ impl UnitPrice {
 
     pub fn parse_de(text: &str) -> Result<Self> {
         Self::from_milli(parse_scaled(text, 3, ',', Some('.')).map_err(|p| Error::Invalid(Field::UnitPrice, p))?)
+    }
+
+    /// Reads what [`Self::format`] writes.
+    pub fn parse_in(text: &str, lang: Lang) -> Result<Self> {
+        match lang {
+            Lang::De => Self::parse_de(text),
+            Lang::En => Self::parse(text),
+        }
     }
 }
 
@@ -130,6 +155,19 @@ impl Money {
     pub const fn plus(self, other: Self) -> Self {
         Self(self.0.saturating_add(other.0))
     }
+}
+
+/// Hundredths of a percent as typed by a person: `19` or `7,5`, with or without the sign.
+pub fn parse_percent(text: &str, lang: Lang) -> Result<u32> {
+    let text = text.trim().trim_end_matches('%');
+    let point = if lang == Lang::De { ',' } else { '.' };
+    let basis_points = parse_scaled(text, 2, point, None).map_err(|p| Error::Invalid(Field::Vat, p))?;
+    u32::try_from(basis_points).map_err(|_| Error::Invalid(Field::Vat, Problem::OutOfRange))
+}
+
+pub fn format_percent(basis_points: u32, lang: Lang) -> String {
+    let point = if lang == Lang::De { ',' } else { '.' };
+    format_scaled(basis_points.into(), 2, 0, point, None)
 }
 
 /// Divides and rounds half away from zero, as invoices do.
@@ -204,6 +242,30 @@ mod tests {
 
     fn price(text: &str) -> i64 {
         UnitPrice::parse_de(text).unwrap().raw()
+    }
+
+    #[test]
+    fn percent() {
+        assert_eq!(parse_percent("19", Lang::De).unwrap(), 1_900);
+        assert_eq!(parse_percent(" 7,5 %", Lang::De).unwrap(), 750);
+        assert_eq!(parse_percent("7.5", Lang::En).unwrap(), 750);
+        for bad in ["", "-1", "7.5", "7,555", "x"] {
+            assert!(parse_percent(bad, Lang::De).is_err(), "{bad:?} was accepted");
+        }
+        assert_eq!(format_percent(1_900, Lang::De), "19");
+        assert_eq!(format_percent(750, Lang::De), "7,5");
+    }
+
+    /// What the interface shows in a field, it must also accept there.
+    #[test]
+    fn every_language_reads_what_it_writes() {
+        for lang in [Lang::De, Lang::En] {
+            for milli in [0, 5, 1_000, 1_234_500, 99_999_999_999] {
+                let (quantity, price) = (Quantity(milli), UnitPrice(milli));
+                assert_eq!(Quantity::parse_in(&quantity.format(lang), lang).unwrap(), quantity);
+                assert_eq!(UnitPrice::parse_in(&price.format(lang), lang).unwrap(), price);
+            }
+        }
     }
 
     #[test]

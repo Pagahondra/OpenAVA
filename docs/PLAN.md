@@ -34,7 +34,7 @@ Measured on Linux, 2026-12-30, with throwaway builds:
 
 | Part | Choice | C files compiled |
 |---|---|---|
-| Interface, GAEB XML, PDF, MCP | egui, quick-xml, krilla, rmcp | 0 |
+| Interface, GAEB XML, PDF, MCP | egui, quick-xml, krilla, rmcp | 0, system libraries are loaded at run time |
 | Database, option A | SQLite through rusqlite | yes, SQLite itself |
 | Database, option B | Turso 0.8.4, a SQLite rewrite in Rust | 1 (from its dependency `simsimd`) |
 
@@ -46,6 +46,19 @@ experimental and it is not at 1.0 yet.
 All SQL stays inside one module of `core`. Turso uses the SQLite file format, so
 a later switch needs no data conversion. Switch when multi-process access is
 stable and the C dependency is gone.
+
+### Interface
+
+- Views draw what `core` returned and collect what a click asks for; `app.rs` carries it out
+  afterwards and reads everything again. No view changes data itself.
+- A field stores itself when it is left. What `core` refuses stays visible in red until it
+  is corrected or given up with Escape.
+- Once per second the window asks SQLite whether another process has written, so proposals
+  and changes of an assistant appear by themselves.
+- `gui/tests/window.rs` uses the window like a person does. `gui/tests/layout.rs` looks at
+  everything painted and fails if writing lies on top of other writing, in every view, window
+  size and language. New views and dialogs are added there.
+- `gui/tests/pictures.rs` renders the window to pictures, for looking at a change.
 
 ## Working with AI
 
@@ -153,7 +166,7 @@ Each step ends in something that can be tried out.
 - [x] 2. `core`: storage, numbering, pricing, DIN 276, checks
 - [x] 3. `core`: catalogue with price history
 - [ ] 4. `core`: change sets, origin, change log
-- [ ] 5. `gui`: projects, LV table, position editor, catalogue
+- [x] 5. `gui`: projects, LV table, position editor, catalogue (brought forward, before step 4)
 - [ ] 6. `core` + `gui`: PDF offer with letterhead, VAT and validity period
 - [ ] 7. `mcp` + `gui`: the tools above and the review of proposals
 - [ ] 8. `core`: X83 export, X83 import, X84 export (3.2/3.3), validated against the XSD
