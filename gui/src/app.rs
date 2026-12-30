@@ -442,7 +442,7 @@ impl App {
         let not_read = |error: std::io::Error| format!("{} {error}", texts::NOT_READ.get(self.lang));
         match request {
             Request::Save(kind, _) => match files::save(path, kind, &std::mem::take(&mut self.file)) {
-                Ok(path) => self.done = Some((texts::SAVED, path.display().to_string())),
+                Ok(path) => self.done = Some((texts::SAVED, files::shown(&path))),
                 Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
             },
             Request::SaveBackup(_) => {
@@ -450,7 +450,7 @@ impl App {
                     .map_err(|e| Error::BackupFailed(e.to_string()))
                     .and_then(|path| self.store.back_up(&path).map(|()| path));
                 if let Some(path) = self.report(saved) {
-                    self.done = Some((texts::BACKED_UP, path.display().to_string()));
+                    self.done = Some((texts::BACKED_UP, files::shown(&path)));
                 }
             }
             Request::OpenBackup => {

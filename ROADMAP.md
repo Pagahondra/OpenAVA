@@ -45,7 +45,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] **A README worth looking at**, with pictures of the program
 - [x] **Backup** of all data into one file, and restoring it
 - [x] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
-- [ ] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release
+- [x] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release
       workflow, so that Discover and GNOME Software offer every new version
 - [x] **A copy of the data** before a new version changes the format of the file
 
