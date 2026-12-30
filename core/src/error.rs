@@ -1,0 +1,223 @@
+use std::fmt;
+
+use crate::i18n::{Lang, Text};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Everything that can go wrong in the core. `Display` is English, for logs and
+/// assistants; [`Error::message`] is what a person sees.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    Database(rusqlite::Error),
+    /// The file is a SQLite database of another application.
+    NotOpenAva,
+    /// The file was written by a newer version of OpenAVA.
+    NewerSchema,
+    NotFound(Entity),
+    Invalid(Field, Problem),
+    /// Another title or position already has this number.
+    NumberTaken(String),
+    /// Another LV of the project already has this name.
+    NameTaken(String),
+    /// No free number is left with the digits of this LV.
+    NumbersExhausted,
+    SectionHasItems,
+    SectionHasSubsections,
+    LotNotOnTopLevel,
+    LotsAndTitlesMixed,
+    TooDeep,
+    /// Quantity × unit price exceeds what GAEB can represent.
+    TotalTooLarge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entity {
+    Project,
+    Boq,
+    Section,
+    Item,
+    CatalogEntry,
+    CatalogPrice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Name,
+    Title,
+    Description,
+    Number,
+    ShortText,
+    LongText,
+    Quantity,
+    Unit,
+    UnitPrice,
+    CostGroup,
+    Vat,
+    Trade,
+    Date,
+    Note,
+    Layout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    Empty,
+    TooLong(usize),
+    /// Only digits, A–Z, a–z and `_`, and not just zeros or underscores.
+    BadNumber,
+    NotANumber,
+    TooManyDecimals(u32),
+    OutOfRange,
+    NotADate,
+    Unknown,
+}
+
+impl Entity {
+    const fn text(self) -> Text {
+        match self {
+            Self::Project => Text::new("Projekt", "project"),
+            Self::Boq => Text::new("Leistungsverzeichnis", "LV"),
+            Self::Section => Text::new("Titel", "section"),
+            Self::Item => Text::new("Position", "item"),
+            Self::CatalogEntry => Text::new("Katalogeintrag", "catalogue entry"),
+            Self::CatalogPrice => Text::new("Katalogpreis", "catalogue price"),
+        }
+    }
+}
+
+impl Field {
+    const fn text(self) -> Text {
+        match self {
+            Self::Name => Text::new("Name", "name"),
+            Self::Title => Text::new("Bezeichnung", "title"),
+            Self::Description => Text::new("Beschreibung", "description"),
+            Self::Number => Text::new("Nummer", "number"),
+            Self::ShortText => Text::new("Kurztext", "short text"),
+            Self::LongText => Text::new("Langtext", "long text"),
+            Self::Quantity => Text::new("Menge", "quantity"),
+            Self::Unit => Text::new("Einheit", "unit"),
+            Self::UnitPrice => Text::new("Einheitspreis", "unit price"),
+            Self::CostGroup => Text::new("Kostengruppe", "cost group"),
+            Self::Vat => Text::new("Umsatzsteuer", "VAT"),
+            Self::Trade => Text::new("Gewerk", "trade"),
+            Self::Date => Text::new("Datum", "date"),
+            Self::Note => Text::new("Notiz", "note"),
+            Self::Layout => Text::new("Aufbau der Ordnungszahl", "layout of the OZ"),
+        }
+    }
+}
+
+impl Problem {
+    fn message(self, lang: Lang) -> String {
+        let text = match self {
+            Self::TooLong(max) => {
+                return match lang {
+                    Lang::De => format!("höchstens {max} Zeichen erlaubt"),
+                    Lang::En => format!("at most {max} characters allowed"),
+                };
+            }
+            Self::TooManyDecimals(max) => {
+                return match lang {
+                    Lang::De => format!("höchstens {max} Nachkommastellen erlaubt"),
+                    Lang::En => format!("at most {max} decimals allowed"),
+                };
+            }
+            Self::Empty => Text::new("darf nicht leer sein", "must not be empty"),
+            Self::BadNumber => Text::new(
+                "nur Ziffern, Buchstaben ohne Umlaute und _ erlaubt, nicht nur Nullen",
+                "only digits, A-Z, a-z and _ allowed, and not just zeros",
+            ),
+            Self::NotANumber => Text::new("ist keine gültige Zahl", "is not a valid number"),
+            Self::OutOfRange => Text::new("liegt außerhalb des erlaubten Bereichs", "is out of range"),
+            Self::NotADate => Text::new("ist kein gültiges Datum", "is not a valid date (YYYY-MM-DD)"),
+            Self::Unknown => Text::new("ist nicht bekannt", "is unknown"),
+        };
+        text.get(lang).to_owned()
+    }
+}
+
+impl Error {
+    pub fn message(&self, lang: Lang) -> String {
+        let text = match self {
+            Self::Database(e) => {
+                return match lang {
+                    Lang::De => format!("Datenbankfehler: {e}"),
+                    Lang::En => format!("database error: {e}"),
+                };
+            }
+            Self::NotFound(entity) => {
+                let name = entity.text().get(lang);
+                return match lang {
+                    Lang::De => format!("{name} nicht gefunden"),
+                    Lang::En => format!("{name} not found"),
+                };
+            }
+            Self::Invalid(field, problem) => {
+                return format!("{}: {}", field.text().get(lang), problem.message(lang));
+            }
+            Self::NumberTaken(number) => {
+                return match lang {
+                    Lang::De => format!("Die Nummer {number} ist hier schon vergeben"),
+                    Lang::En => format!("number {number} is already taken here"),
+                };
+            }
+            Self::NameTaken(name) => {
+                return match lang {
+                    Lang::De => format!("Im Projekt gibt es schon ein LV „{name}“"),
+                    Lang::En => format!("the project already has an LV named {name:?}"),
+                };
+            }
+            Self::NotOpenAva => {
+                Text::new("Die Datei ist keine OpenAVA-Datenbank", "the file is not an OpenAVA database")
+            }
+            Self::NewerSchema => Text::new(
+                "Die Datei stammt aus einer neueren Version von OpenAVA",
+                "the file was written by a newer version of OpenAVA",
+            ),
+            Self::NumbersExhausted => Text::new("Hier ist keine Nummer mehr frei", "no free number is left here"),
+            Self::SectionHasItems => Text::new(
+                "Der Titel enthält schon Positionen und kann keine Untertitel aufnehmen",
+                "the section already holds items and cannot take subsections",
+            ),
+            Self::SectionHasSubsections => Text::new(
+                "Der Titel enthält Untertitel; Positionen gehören in die unterste Ebene",
+                "the section holds subsections; items belong on the lowest level",
+            ),
+            Self::LotNotOnTopLevel => {
+                Text::new("Lose sind nur auf der obersten Ebene erlaubt", "lots are only allowed on the top level")
+            }
+            Self::LotsAndTitlesMixed => Text::new(
+                "Auf der obersten Ebene stehen entweder nur Lose oder nur Titel",
+                "the top level holds either only lots or only titles",
+            ),
+            Self::TooDeep => Text::new(
+                "Mehr Gliederungsebenen lässt der Aufbau der Ordnungszahl nicht zu",
+                "the layout of the OZ does not allow more levels",
+            ),
+            Self::TotalTooLarge => Text::new("Der Gesamtpreis ist zu groß", "the total price is too large"),
+        };
+        text.get(lang).to_owned()
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message(Lang::En))
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Database(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Database(e)
+    }
+}

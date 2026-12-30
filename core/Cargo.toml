@@ -6,5 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[dependencies]
+# SQLite is C, compiled in; the one exception to "pure Rust" (docs/PLAN.md).
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 # Implementation plan
 
-Status: **draft, awaiting the go-ahead.** No application code is written before that.
+Status: **Phase 1 in progress.**
 
 ## Who it is for
 
@@ -34,7 +34,7 @@ Measured on Linux, 2026-12-30, with throwaway builds:
 
 | Part | Choice | C files compiled |
 |---|---|---|
-| Interface, GAEB XML, PDF, MCP, decimals | egui, quick-xml, krilla, rmcp, rust_decimal | 0 |
+| Interface, GAEB XML, PDF, MCP | egui, quick-xml, krilla, rmcp | 0 |
 | Database, option A | SQLite through rusqlite | yes, SQLite itself |
 | Database, option B | Turso 0.8.4, a SQLite rewrite in Rust | 1 (from its dependency `simsimd`) |
 
@@ -99,21 +99,20 @@ Texts and prices are written once and reused.
 - **Both directions:** a position from any LV can be saved to the catalogue.
 - No third-party texts are bundled. STLB-Bau and similar works are licensed.
 
-## Schema changes this needs
+## Schema changes still to come
 
-`0001_initial.sql` has not been released and is revised before coding starts:
+Each step adds its own migration:
 
-- new: `catalog_entries`, `catalog_prices`, `change_sets`, `proposed_changes`,
-  `change_log`, `company` (own address, tax data), `clients`
-- `sections`, `items`: `version`, `origin`; `items`: reference to the catalogue entry
-- imported LVs: keep the original X83 and its IDs, because the X84 must refer to them;
-  lock structure, texts and quantities
-- relax the OZ layout, which tenders from clients define themselves (for example
-  3/3/4 digits), and allow unit prices with three decimals
+- step 4: `change_sets`, `proposed_changes`, `change_log`; `version` and `origin`
+  on `sections` and `items`
+- step 6: `company` (own address, tax data), `clients`
+- step 8: the original X83 of imported LVs with its IDs, because the X84 must refer
+  to them; a lock on their structure, texts and quantities; different digits per level
 
 ## Decisions
 
-1. **No floating point for money.** Decimals in the API, scaled integers in SQLite.
+1. **No floating point for money.** Quantities, prices and amounts are types of their
+   own over scaled integers, in memory as in SQLite.
    GP = quantity × EP, rounded half away from zero to whole cents per position;
    sums add the rounded GPs.
 2. **X83 carries no prices.** Phase 83 is the *Angebotsaufforderung*. The official
@@ -151,8 +150,8 @@ BIMCraft (MIT OR Apache-2.0) is the model for the stack and for rules such as
 Each step ends in something that can be tried out.
 
 - [x] 1. Repository, workspace, first SQLite schema, plan
-- [ ] 2. `core`: storage, numbering, pricing, DIN 276, checks
-- [ ] 3. `core`: catalogue with price history
+- [x] 2. `core`: storage, numbering, pricing, DIN 276, checks
+- [x] 3. `core`: catalogue with price history
 - [ ] 4. `core`: change sets, origin, change log
 - [ ] 5. `gui`: projects, LV table, position editor, catalogue
 - [ ] 6. `core` + `gui`: PDF offer with letterhead, VAT and validity period
