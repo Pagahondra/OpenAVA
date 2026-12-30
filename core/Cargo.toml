@@ -1,0 +1,10 @@
+[package]
+name = "openava-core"
+description = "Domain logic of OpenAVA: storage, pricing, checks, DIN 276, GAEB and PDF export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

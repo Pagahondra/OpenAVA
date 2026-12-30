@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# SQLite databases (project data never belongs in the repository)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Exports produced by the application
+*.x83
+*.X83
+/exports/
+
+# Official GAEB schemas (fetched by scripts/fetch-gaeb-schemas.sh, not redistributed)
+/schemas/
+
+# Editors / OS / local tooling
+.idea/
+.vscode/
+.claude/
+.DS_Store
+*~
+.env

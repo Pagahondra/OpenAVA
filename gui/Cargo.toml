@@ -1,0 +1,17 @@
+[package]
+name = "openava-gui"
+description = "Native desktop interface of OpenAVA"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openava"
+path = "src/main.rs"
+
+[dependencies]
+openava-core.workspace = true
+
+[lints]
+workspace = true
