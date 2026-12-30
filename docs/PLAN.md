@@ -1,7 +1,17 @@
 # Implementation plan
 
-Status: **draft, awaiting approval.** No application code is written before the
-open decisions at the end are settled.
+Status: **draft, awaiting the go-ahead.** No application code is written before that.
+
+## Who it is for
+
+First user: a contractor who offers work at a price. Two workflows matter:
+
+1. **Own offer.** Write an LV from scratch or from the catalogue, price it, send
+   it as a PDF offer.
+2. **Answering a tender.** Import the client's X83, fill in prices, return an X84.
+
+Writing tenders for others (X83 out) comes along with the first workflow. The
+functional benchmark is RIB iTWO; code, texts and design are our own.
 
 ## Architecture
 
@@ -18,8 +28,24 @@ running desktop application.
 The directory is called `core`, the crate `openava-core`: a crate named `core`
 would shadow Rust's own `core` library.
 
-"100 % Rust" applies to all code in this repository. The SQLite engine itself is
-C and is compiled in through `rusqlite`.
+### How much Rust is possible
+
+Measured on Linux, 2026-12-30, with throwaway builds:
+
+| Part | Choice | C files compiled |
+|---|---|---|
+| Interface, GAEB XML, PDF, MCP, decimals | egui, quick-xml, krilla, rmcp, rust_decimal | 0 |
+| Database, option A | SQLite through rusqlite | yes, SQLite itself |
+| Database, option B | Turso 0.8.4, a SQLite rewrite in Rust | 1 (from its dependency `simsimd`) |
+
+**Decision: option A for now.** Turso ran our schema correctly, but it locks the
+file: a second process was refused while the first was writing. Desktop application
+and MCP server are two processes. Its access from several processes is marked
+experimental and it is not at 1.0 yet.
+
+All SQL stays inside one module of `core`. Turso uses the SQLite file format, so
+a later switch needs no data conversion. Switch when multi-process access is
+stable and the C dependency is gone.
 
 ## Working with AI
 
@@ -52,16 +78,38 @@ assistant ──MCP──▶ change set (proposed) ──▶ review in the GUI �
 | Tool | Effect |
 |---|---|
 | `list_projects`, `get_boq`, `get_item` | read |
-| `search_items` | find comparable positions in earlier LVs (texts, prices) |
+| `search_catalog` | find text modules with their prices |
+| `search_items` | find comparable positions in earlier LVs |
 | `search_cost_groups` | look up DIN 276 cost groups |
 | `check_boq` | findings with code, severity and affected OZ |
 | `propose_changes` | create, update or delete titles and positions as one change set |
+| `propose_catalog_entries` | suggest new or changed text modules, also subject to review |
 | `get_change_set` | see what was accepted or rejected |
 
-### Schema additions this needs
+## Catalogue (Leistungskatalog)
 
-Not yet part of `0001_initial.sql`: tables `change_sets`, `proposed_changes` and
-`change_log`; columns `version` and `origin` on `sections` and `items`.
+Texts and prices are written once and reused.
+
+- An entry holds Kurztext, Langtext, unit, optional DIN 276 cost group and trade.
+- **Prices with history:** each entry has dated prices with a source (own
+  calculation, supplier, earlier offer). The newest one is the default.
+- **Placeholders** in texts, for example `{Dicke} cm`, are filled on insertion.
+- **Inserting copies.** An LV position remembers its catalogue entry, but later
+  catalogue changes never alter an existing offer. A check reports outdated prices.
+- **Both directions:** a position from any LV can be saved to the catalogue.
+- No third-party texts are bundled. STLB-Bau and similar works are licensed.
+
+## Schema changes this needs
+
+`0001_initial.sql` has not been released and is revised before coding starts:
+
+- new: `catalog_entries`, `catalog_prices`, `change_sets`, `proposed_changes`,
+  `change_log`, `company` (own address, tax data), `clients`
+- `sections`, `items`: `version`, `origin`; `items`: reference to the catalogue entry
+- imported LVs: keep the original X83 and its IDs, because the X84 must refer to them;
+  lock structure, texts and quantities
+- relax the OZ layout, which tenders from clients define themselves (for example
+  3/3/4 digits), and allow unit prices with three decimals
 
 ## Decisions
 
@@ -70,13 +118,15 @@ Not yet part of `0001_initial.sql`: tables `change_sets`, `proposed_changes` and
    sums add the rounded GPs.
 2. **X83 carries no prices.** Phase 83 is the *Angebotsaufforderung*. The official
    schema has no price elements for positions, so EP/GP stay out of the file.
-   Prices appear in the application and in the PDF.
+   Prices appear in the application, in the PDF and in the X84 bid.
 3. **GAEB rules are enforced on write**, not discovered on export: OZ characters
    and length (max. 14), at most 5 levels, text limits, lots only on the top level.
 4. **Official schemas are not redistributed** because the gaeb.de download page
    states no licence for them. A script downloads them; the validation test uses
    them when present.
-5. **i18n** is a compile-time catalogue: a message without a translation does not build.
+5. **Licence: MIT OR Apache-2.0**, the same as BIMCraft, so code can move between
+   the two projects.
+6. **i18n** is a compile-time catalogue: a message without a translation does not build.
 
 ## Prior art
 
@@ -90,32 +140,29 @@ Not yet part of `0001_initial.sql`: tables `change_sets`, `proposed_changes` and
 | Row versions, activity log | Three crates instead of a plugin system |
 | Hand-made GAEB fixtures for hard cases | Validation against the official XSD |
 
-Only concepts are used. Its code and data must not be copied while OpenAVA is
-licensed MIT/Apache-2.0, because the AGPL does not permit that.
+Only concepts are used. Its code and data must not be copied into
+OpenAVA, because the AGPL is not compatible with MIT/Apache-2.0.
+
+BIMCraft (MIT OR Apache-2.0) is the model for the stack and for rules such as
+"no `unwrap`, no `unsafe`, the UI is thin". Its code may be reused with attribution.
 
 ## Phase 1 – MVP
 
-- [x] 1. Repository, workspace, SQLite schema, plan
-- [ ] 2. `core`: storage, numbering, pricing, DIN 276 catalogue, checks
-- [ ] 3. `core`: change sets, origin, change log
-- [ ] 4. `core`: GAEB DA XML 3.2/3.3 X83 export, validated against the official XSD
-- [ ] 5. `core`: PDF export
-- [ ] 6. `mcp`: the tools above
-- [ ] 7. `gui`: projects, LV table, position editor, proposal review, checks, exports
+Each step ends in something that can be tried out.
+
+- [x] 1. Repository, workspace, first SQLite schema, plan
+- [ ] 2. `core`: storage, numbering, pricing, DIN 276, checks
+- [ ] 3. `core`: catalogue with price history
+- [ ] 4. `core`: change sets, origin, change log
+- [ ] 5. `gui`: projects, LV table, position editor, catalogue
+- [ ] 6. `core` + `gui`: PDF offer with letterhead, VAT and validity period
+- [ ] 7. `mcp` + `gui`: the tools above and the review of proposals
+- [ ] 8. `core`: X83 export, X83 import, X84 export (3.2/3.3), validated against the XSD
 
 ## Later phases
 
-- **Phase 2:** GAEB import (X81–X84), X84 with prices, GAEB DA XML 3.4 (current
-  since edition 2026-09), Bedarfs-, Alternativ- and Pauschalpositionen, free
-  quantities, client address
-- **Phase 3:** Mengenermittlung (REB 23.003), Preisspiegel, Vergabe
-- **Phase 4:** Aufmaß, Abrechnung, Nachträge, Kostenermittlung per DIN 276
-
-## Open decisions
-
-1. **How assistants write:** proposals with review (planned above), or direct
-   writes with undo.
-2. **Licence:** MIT/Apache-2.0 (current files) allows closed derivatives. AGPL-3.0
-   prevents them and would permit reuse of OpenConstructionERP code.
-3. **First user:** tendering side (Planer/Bauherr, X83 out) as planned, or bidder
-   side (X83 in, X84 out), which would move GAEB import into Phase 1.
+- **Phase 2:** price calculation from wages, material, equipment and subcontractors
+  with markups; GAEB DA XML 3.4 (current since edition 2026-09); Bedarfs-,
+  Alternativ- and Pauschalpositionen; catalogue import from Excel/CSV and old LVs
+- **Phase 3:** order confirmation, Aufmaß, invoices, Nachträge
+- **Phase 4:** Mengenermittlung (REB 23.003), Preisspiegel, Kostenermittlung per DIN 276
