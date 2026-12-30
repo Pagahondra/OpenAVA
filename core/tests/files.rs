@@ -1,0 +1,101 @@
+//! The database as a file: reopening, foreign files, several users at once.
+#![allow(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+use std::thread;
+
+use openava_core::model::{NewBoq, NewItem, SectionKind};
+use openava_core::{Error, Store};
+
+/// A folder that disappears with the test.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("openava-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("test.db")
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn data_survives_reopening() {
+    let folder = Folder::new("reopen");
+    let project = Store::open(&folder.file()).unwrap().create_project("Größe & Maß", "").unwrap();
+    assert_eq!(Store::open(&folder.file()).unwrap().projects().unwrap(), [project]);
+}
+
+#[test]
+fn other_files_are_refused_and_left_alone() {
+    let folder = Folder::new("foreign");
+    let text =
+        b"This is not a database, and it is longer than one hundred bytes so that SQLite really looks at the header.";
+    std::fs::write(folder.file(), text).unwrap();
+    assert!(matches!(Store::open(&folder.file()), Err(Error::NotOpenAva)));
+    assert_eq!(std::fs::read(folder.file()).unwrap(), text);
+
+    std::fs::remove_file(folder.file()).unwrap();
+    rusqlite::Connection::open(folder.file()).unwrap().execute_batch("CREATE TABLE notes (text)").unwrap();
+    let before = std::fs::read(folder.file()).unwrap();
+    assert!(matches!(Store::open(&folder.file()), Err(Error::NotOpenAva)));
+    assert_eq!(std::fs::read(folder.file()).unwrap(), before);
+}
+
+#[test]
+fn a_newer_file_is_refused() {
+    let folder = Folder::new("newer");
+    drop(Store::open(&folder.file()).unwrap());
+    rusqlite::Connection::open(folder.file()).unwrap().pragma_update(None, "user_version", 999).unwrap();
+    assert!(matches!(Store::open(&folder.file()), Err(Error::NewerSchema)));
+}
+
+/// Desktop application and MCP server work on the same file.
+#[test]
+fn several_connections_write_at_the_same_time() {
+    let folder = Folder::new("parallel");
+    let path = folder.file();
+    // All of them find an empty file and want to create the tables.
+    let workers: Vec<_> = (0..4)
+        .map(|worker| {
+            let path = path.clone();
+            thread::spawn(move || {
+                let mut store = Store::open(&path).unwrap();
+                store.create_project(&format!("Projekt {worker}"), "").unwrap();
+            })
+        })
+        .collect();
+    workers.into_iter().for_each(|w| w.join().unwrap());
+
+    let mut store = Store::open(&path).unwrap();
+    let projects = store.projects().unwrap();
+    assert_eq!(projects.len(), 4);
+    let boq = store.create_boq(projects[0].id, &NewBoq::new("LV", "Titel")).unwrap().id;
+    let title = store.add_section(boq, None, SectionKind::Title, None, "Titel").unwrap().id;
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let path = path.clone();
+            thread::spawn(move || {
+                let mut store = Store::open(&path).unwrap();
+                for _ in 0..25 {
+                    store.add_item(title, &NewItem::default()).unwrap();
+                }
+            })
+        })
+        .collect();
+    workers.into_iter().for_each(|w| w.join().unwrap());
+
+    // Nobody was given a number twice, and none was skipped.
+    let tree = store.boq_tree(boq).unwrap();
+    assert_eq!(tree.items().len(), 100);
+    assert_eq!(tree.items()[99].item.number, "1000");
+}
