@@ -1,6 +1,6 @@
-# Implementation plan
+# Architecture and decisions
 
-Status: **Phase 1 in progress.**
+What gets built in which order is in the [roadmap](../ROADMAP.md).
 
 ## Who it is for
 
@@ -75,7 +75,7 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
 
-Still to come with the step they belong to: exports checked against the official GAEB
+Still to come with the feature they belong to: exports checked against the official GAEB
 schema (as BIMCraft has its IFC files checked by IfcOpenShell), a limit on the memory that an
 imported file may take, and the MCP server fed with hostile calls.
 
@@ -105,7 +105,7 @@ assistant ──MCP──▶ change set (proposed) ──▶ review in the GUI �
 - **Provider-neutral.** OpenAVA contains no AI model and needs no API key. Any
   MCP client can connect. What an assistant reads goes to that assistant's provider.
 
-### MCP tools (Phase 1)
+### MCP tools
 
 | Tool | Effect |
 |---|---|
@@ -133,12 +133,12 @@ Texts and prices are written once and reused.
 
 ## Schema changes still to come
 
-Each step adds its own migration:
+Each feature adds its own migration:
 
-- step 4: `change_sets`, `proposed_changes`, `change_log`; `version` and `origin`
+- change sets (0.2): `change_sets`, `proposed_changes`, `change_log`; `version` and `origin`
   on `sections` and `items`
-- step 6: `company` (own address, tax data), `clients`
-- step 8: the original X83 of imported LVs with its IDs, because the X84 must refer
+- PDF offer (0.1): own company, client and offer data
+- GAEB import (0.1): the original X83 of imported LVs with its IDs, because the X84 must refer
   to them; a lock on their structure, texts and quantities; different digits per level
 
 ## Decisions
@@ -176,24 +176,3 @@ OpenAVA, because the AGPL is not compatible with MIT/Apache-2.0.
 
 BIMCraft (MIT OR Apache-2.0) is the model for the stack and for rules such as
 "no `unwrap`, no `unsafe`, the UI is thin". Its code may be reused with attribution.
-
-## Phase 1 – MVP
-
-Each step ends in something that can be tried out.
-
-- [x] 1. Repository, workspace, first SQLite schema, plan
-- [x] 2. `core`: storage, numbering, pricing, DIN 276, checks
-- [x] 3. `core`: catalogue with price history
-- [ ] 4. `core`: change sets, origin, change log
-- [x] 5. `gui`: projects, LV table, position editor, catalogue (brought forward, before step 4)
-- [ ] 6. `core` + `gui`: PDF offer with letterhead, VAT and validity period
-- [ ] 7. `mcp` + `gui`: the tools above and the review of proposals
-- [ ] 8. `core`: X83 export, X83 import, X84 export (3.2/3.3), validated against the XSD
-
-## Later phases
-
-- **Phase 2:** price calculation from wages, material, equipment and subcontractors
-  with markups; GAEB DA XML 3.4 (current since edition 2026-09); Bedarfs-,
-  Alternativ- and Pauschalpositionen; catalogue import from Excel/CSV and old LVs
-- **Phase 3:** order confirmation, Aufmaß, invoices, Nachträge
-- **Phase 4:** Mengenermittlung (REB 23.003), Preisspiegel, Kostenermittlung per DIN 276

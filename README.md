@@ -4,7 +4,7 @@ Native open-source software for *Ausschreibung, Vergabe und Abrechnung* (AVA),
 written in Rust.
 
 > Status: early development. LVs can be written, priced and checked, but not yet printed
-> or exported. See [docs/PLAN.md](docs/PLAN.md).
+> or exported. What comes next is in the [roadmap](ROADMAP.md).
 
 What works so far, in a native window:
 
@@ -24,7 +24,7 @@ one file, on Linux `~/.local/share/openava/openava.db`; `OPENAVA_DB` or a path a
 chooses another one. The interface is German; the button at the top right switches to English.
 
 OpenAVA is an independent project. It is not affiliated with RIB Software; iTWO is
-mentioned in the plan only as a benchmark for features.
+mentioned in the documentation only as a benchmark for features.
 
 ## Contribute
 
