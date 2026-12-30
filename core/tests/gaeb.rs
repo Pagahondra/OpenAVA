@@ -49,6 +49,7 @@ fn a_tender_arrives_complete_and_in_order() {
     assert_eq!(
         outline(&tree),
         [
+            "- Angaben zur Vergabe",
             "- Vertragsbedingungen",
             "- Vorbemerkungen",
             "01 Betonarbeiten",
@@ -65,8 +66,13 @@ fn a_tender_arrives_complete_and_in_order() {
             "- 03 Abbruch: entfällt",
         ]
     );
-    assert_eq!(tree.notes[0].text, "Es gilt die VOB.");
-    assert_eq!(tree.notes[1].text, "Alle Maße sind am Bau zu prüfen.");
+    assert_eq!(
+        tree.notes[0].text,
+        "Voraussichtlicher Beginn der Ausführung: 03.05.2027\nVoraussichtliches Ende der Ausführung: 30.11.2027\n\
+         Ort der Abgabe: Rathaus, Zimmer 7\nAusführungsort: Baufeld am Musterplatz"
+    );
+    assert_eq!(tree.notes[1].text, "Es gilt die VOB.");
+    assert_eq!(tree.notes[2].text, "Alle Maße sind am Bau zu prüfen.");
 
     let project = store.project(tree.boq.project_id).unwrap();
     assert_eq!(

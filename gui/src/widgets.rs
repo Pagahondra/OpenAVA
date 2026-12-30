@@ -6,7 +6,9 @@ use eframe::egui::{
     TextEdit, Ui,
 };
 use openava_core::din276::{self, CostGroup};
+use openava_core::format_date;
 use openava_core::i18n::Lang;
+use openava_core::model::TenderInfo;
 
 use crate::{texts, theme};
 
@@ -50,6 +52,24 @@ pub fn muted(ui: &Ui, text: &str) -> RichText {
 pub fn plain(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add_space(6.0);
     ui.add(egui::Label::new(text).truncate());
+}
+
+/// When the offers are opened, as people write it.
+pub fn opening(info: &TenderInfo, lang: Lang) -> Option<String> {
+    let date = format_date(info.opening.as_ref()?, lang);
+    Some(match &info.opening_time {
+        Some(time) if lang == Lang::De => format!("{date}, {time} Uhr"),
+        Some(time) => format!("{date}, {time}"),
+        None => date,
+    })
+}
+
+/// Text to read and copy, but not to change.
+pub fn read_only(ui: &mut Ui, name: &str, mut text: &str) {
+    let caption = caption(ui, name);
+    let frame = Frame::new().fill(theme::palette(ui).sheet).inner_margin(Margin::symmetric(6, 4)).corner_radius(3);
+    let edit = TextEdit::multiline(&mut text).desired_rows(1).desired_width(f32::INFINITY).frame(frame);
+    ui.add(edit).labelled_by(caption.id);
 }
 
 /// Figures end at the same place as those in fields.

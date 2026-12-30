@@ -13,7 +13,7 @@ use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, TenderInfo};
 use crate::number::Quantity;
 
 /// Even LVs with pictures stay far below.
-const MAX_FILE: usize = 64 * 1024 * 1024;
+pub const MAX_FILE: usize = 64 * 1024 * 1024;
 
 /// A tender as it was read, not stored yet.
 #[derive(Debug, Clone, PartialEq, Eq)]

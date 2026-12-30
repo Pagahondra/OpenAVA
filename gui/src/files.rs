@@ -14,6 +14,7 @@ pub enum Request {
     /// Where to store a PDF, with a suggested name.
     SavePdf(String),
     OpenPicture,
+    OpenTender,
 }
 
 /// Opens a file dialog and sends the choice once it is made, or `None`. Tests put their own here.
@@ -32,6 +33,13 @@ pub fn system_dialog(request: &Request, lang: Lang, window: &eframe::Frame) -> R
         }
         Request::OpenPicture => {
             let answer = dialog.add_filter(texts::PICTURE.get(lang), &["png", "jpg", "jpeg"]).pick_file();
+            std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
+        }
+        Request::OpenTender => {
+            // Some systems distinguish capital letters.
+            let endings = ["x83", "X83", "x82", "X82", "x81", "X81", "xml", "XML"];
+            let dialog = dialog.add_filter(texts::GAEB_FILE.get(lang), &endings);
+            let answer = dialog.add_filter(texts::ALL_FILES.get(lang), &["*"]).pick_file();
             std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
         }
     }
@@ -58,10 +66,12 @@ pub fn save_pdf(chosen: PathBuf, pdf: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Reads a picture, but no more of a wrongly chosen huge file than is needed to refuse it.
-pub fn read_picture(path: &Path) -> std::io::Result<Vec<u8>> {
+pub const LARGEST_PICTURE: usize = 5 * 1024 * 1024;
+
+/// Reads a file, but no more of a wrongly chosen huge one than is needed to refuse it.
+pub fn read(path: &Path, largest: usize) -> std::io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    std::fs::File::open(path)?.take(6 * 1024 * 1024).read_to_end(&mut data)?;
+    std::fs::File::open(path)?.take(largest as u64 + 1).read_to_end(&mut data)?;
     Ok(data)
 }
 

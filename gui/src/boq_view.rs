@@ -6,9 +6,11 @@ use eframe::egui::{
 };
 use egui_extras::{Column, TableBuilder, TableRow};
 use openava_core::check::{Finding, Severity};
-use openava_core::format_percent;
 use openava_core::i18n::{Lang, Text};
-use openava_core::model::{BoqTree, ItemId, ItemKind, ItemNode, SectionId, SectionKind, SectionNode};
+use openava_core::model::{
+    BoqTree, Entry, ItemId, ItemKind, ItemNode, Note, NoteId, SectionId, SectionKind, SectionNode, TenderInfo,
+};
+use openava_core::{Quantity, format_percent};
 
 use crate::app::{Action, OpenBoq, Scene, Selection};
 use crate::dialogs::Dialog;
@@ -40,6 +42,7 @@ impl BoqView {
             tree.is_some_and(|tree| match *selection {
                 Selection::Section(id) => find_section(tree, id).is_some(),
                 Selection::Item(id) => find_item(tree, id).is_some(),
+                Selection::Note(id) => find_note(tree, id).is_some(),
             })
         };
         self.selected = self.selected.filter(valid);
@@ -51,6 +54,7 @@ impl BoqView {
         match self.selected? {
             Selection::Section(id) => Some(id),
             Selection::Item(id) => find_item(tree, id).map(|node| node.item.section_id),
+            Selection::Note(_) => None,
         }
     }
 }
@@ -66,11 +70,23 @@ fn find_item(tree: &BoqTree, id: ItemId) -> Option<&ItemNode> {
     tree.items().into_iter().find(|node| node.item.id == id)
 }
 
+fn find_note(tree: &BoqTree, id: NoteId) -> Option<&Note> {
+    fn find(entries: Vec<Entry<'_>>, id: NoteId) -> Option<&Note> {
+        entries.into_iter().find_map(|entry| match entry {
+            Entry::Note(note) => (note.id == id).then_some(note),
+            Entry::Section(node) => find(node.entries(), id),
+            Entry::Item(_) => None,
+        })
+    }
+    find(tree.entries(), id)
+}
+
 /// A line of the table. Titles carry their level, counted from 0.
 #[derive(Clone, Copy)]
 enum Row<'a> {
     Section(&'a SectionNode, usize),
     Item(&'a ItemNode),
+    Note(&'a Note),
 }
 
 impl Row<'_> {
@@ -78,6 +94,7 @@ impl Row<'_> {
         match self {
             Self::Section(node, _) => &node.oz,
             Self::Item(node) => &node.oz,
+            Self::Note(_) => "",
         }
     }
 
@@ -85,15 +102,21 @@ impl Row<'_> {
         match self {
             Self::Section(node, _) => Selection::Section(node.section.id),
             Self::Item(node) => Selection::Item(node.item.id),
+            Self::Note(note) => Selection::Note(note.id),
         }
     }
 }
 
-fn rows<'a>(sections: &'a [SectionNode], level: usize, rows: &mut Vec<Row<'a>>) {
-    for node in sections {
-        rows.push(Row::Section(node, level));
-        rows.extend(node.items.iter().map(Row::Item));
-        self::rows(&node.children, level + 1, rows);
+fn rows<'a>(entries: Vec<Entry<'a>>, level: usize, rows: &mut Vec<Row<'a>>) {
+    for entry in entries {
+        match entry {
+            Entry::Note(note) => rows.push(Row::Note(note)),
+            Entry::Item(node) => rows.push(Row::Item(node)),
+            Entry::Section(node) => {
+                rows.push(Row::Section(node, level));
+                self::rows(node.entries(), level + 1, rows);
+            }
+        }
     }
 }
 
@@ -114,7 +137,10 @@ pub fn show(ui: &mut Ui, project: &str, open: &OpenBoq, view: &mut BoqView, scen
         .show(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, |ui| details(ui, open, view, scene)));
     CentralPanel::default().frame(Frame::new().fill(palette.desk).inner_margin(PADDING)).show(ui, |ui| {
         header(ui, project, open, scene);
-        toolbar(ui, open, view, scene);
+        match &open.tree.boq.tender {
+            Some(tender) => locked_bar(ui, tender, scene.lang),
+            None => toolbar(ui, open, view, scene),
+        }
         ui.add_space(4.0);
         widgets::sheet(ui).show(ui, |ui| {
             if open.tree.sections.is_empty() {
@@ -149,6 +175,19 @@ fn header(ui: &mut Ui, project: &str, open: &OpenBoq, scene: &mut Scene<'_>) {
             }
         },
     );
+}
+
+/// In place of the tools: why there are none, and what matters about the tender.
+fn locked_bar(ui: &mut Ui, tender: &TenderInfo, lang: Lang) {
+    let fact = |name: Text, value: String| format!("{}: {value}", name.get(lang));
+    let number = Some(tender.award_number.clone()).filter(|number| !number.is_empty());
+    let facts = [
+        Some(texts::LOCKED.get(lang).to_owned()),
+        number.map(|number| fact(texts::AWARD_NUMBER, number)),
+        widgets::opening(tender, lang).map(|opening| fact(texts::OPENING, opening)),
+    ];
+    let text = facts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+    ui.label(RichText::new(text).color(theme::palette(ui).muted));
 }
 
 fn toolbar(ui: &mut Ui, open: &OpenBoq, view: &BoqView, scene: &mut Scene<'_>) {
@@ -201,7 +240,7 @@ fn toolbar(ui: &mut Ui, open: &OpenBoq, view: &BoqView, scene: &mut Scene<'_>) {
             let dialog = match view.selected {
                 Some(Selection::Item(id)) => find_item(tree, id).map(Dialog::delete_item),
                 Some(Selection::Section(id)) => find_section(tree, id).map(Dialog::delete_section),
-                None => None,
+                Some(Selection::Note(_)) | None => None,
             };
             scene.actions.extend(dialog.map(Action::ask));
         }
@@ -215,7 +254,8 @@ fn shortcut(ui: &Ui, key: Key) -> String {
 fn table(ui: &mut Ui, open: &OpenBoq, view: &mut BoqView, scene: &mut Scene<'_>) {
     let lang = scene.lang;
     let mut lines = Vec::new();
-    rows(&open.tree.sections, 0, &mut lines);
+    rows(open.tree.entries(), 0, &mut lines);
+    let locked = open.tree.boq.tender.is_some();
 
     let digits = lines.iter().map(|row| row.oz().len()).max().unwrap_or(0);
     let oz_width = (digits as f32 * 7.5 + 28.0).max(80.0);
@@ -264,13 +304,14 @@ fn table(ui: &mut Ui, open: &OpenBoq, view: &mut BoqView, scene: &mut Scene<'_>)
                 let Some(&line) = lines.get(row.index()) else { return };
                 let selected = view.selected == Some(line.selection());
                 match line {
-                    Row::Section(node, level) => section_row(&mut row, node, level, selected, scene),
+                    Row::Section(node, level) => section_row(&mut row, node, level, selected, locked, scene),
+                    Row::Note(note) => note_row(&mut row, note, selected),
                     Row::Item(node) => {
                         let next = lines[row.index() + 1..].iter().find_map(|row| match row {
                             Row::Item(next) => Some(next.item.id),
-                            Row::Section(..) => None,
+                            Row::Section(..) | Row::Note(_) => None,
                         });
-                        item_row(&mut row, node, next, selected, scene);
+                        item_row(&mut row, node, next, selected, locked, scene);
                     }
                 }
                 if row.response().on_hover_cursor(CursorIcon::Default).clicked() {
@@ -289,7 +330,28 @@ fn shade(ui: &Ui, color: Color32) {
     painter.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, line.color.gamma_multiply(0.5)));
 }
 
-fn section_row(row: &mut TableRow<'_, '_>, node: &SectionNode, level: usize, selected: bool, scene: &mut Scene<'_>) {
+/// A client's Vorbemerkung; its text is in the details.
+fn note_row(row: &mut TableRow<'_, '_>, note: &Note, selected: bool) {
+    for column in 0..7 {
+        row.col(|ui| {
+            let palette = theme::palette(ui);
+            shade(ui, if selected { palette.accent_tint } else { palette.sheet });
+            if column == 1 {
+                let title = if note.title.is_empty() { note.text.lines().next().unwrap_or("…") } else { &note.title };
+                widgets::plain(ui, RichText::new(title).italics().color(palette.muted));
+            }
+        });
+    }
+}
+
+fn section_row(
+    row: &mut TableRow<'_, '_>,
+    node: &SectionNode,
+    level: usize,
+    selected: bool,
+    locked: bool,
+    scene: &mut Scene<'_>,
+) {
     let section = &node.section;
     let kind = kind(section.kind).get(scene.lang);
     let strong = |text: &str| RichText::new(text).strong();
@@ -304,6 +366,9 @@ fn section_row(row: &mut TableRow<'_, '_>, node: &SectionNode, level: usize, sel
     });
     row.col(|ui| {
         shade(ui);
+        if locked {
+            return widgets::plain(ui, strong(&section.title));
+        }
         let name = format!("{kind} {}", node.oz);
         let field = Field::SectionTitle(section.id);
         let response = scene.drafts.show(ui, field, Look::Cell, &name, &section.title);
@@ -321,7 +386,14 @@ fn section_row(row: &mut TableRow<'_, '_>, node: &SectionNode, level: usize, sel
     row.col(shade);
 }
 
-fn item_row(row: &mut TableRow<'_, '_>, node: &ItemNode, next: Option<ItemId>, selected: bool, scene: &mut Scene<'_>) {
+fn item_row(
+    row: &mut TableRow<'_, '_>,
+    node: &ItemNode,
+    next: Option<ItemId>,
+    selected: bool,
+    locked: bool,
+    scene: &mut Scene<'_>,
+) {
     let (item, lang) = (&node.item, scene.lang);
     let shade = move |ui: &mut Ui| {
         let palette = theme::palette(ui);
@@ -342,15 +414,21 @@ fn item_row(row: &mut TableRow<'_, '_>, node: &ItemNode, next: Option<ItemId>, s
 
     let price = item.unit_price.map(|price| price.format(lang)).unwrap_or_default();
     let total = item.total().map(|total| total.format(lang)).unwrap_or_default();
+    // As empty as the client left it.
+    let blank = item.quantity_open && item.quantity == Quantity::ZERO;
+    let quantity = if blank { String::new() } else { item.quantity.format(lang) };
     let cells = [
         (ItemField::ShortText, Look::Cell, texts::SHORT_TEXT, item.short_text.clone()),
-        (ItemField::Quantity, Look::Figure, texts::QUANTITY, item.quantity.format(lang)),
+        (ItemField::Quantity, Look::Figure, texts::QUANTITY, quantity),
         (ItemField::Unit, Look::Cell, texts::UNIT, item.unit.clone()),
         (ItemField::UnitPrice, Look::Figure, texts::UNIT_PRICE, price),
     ];
     for (field, look, name, stored) in cells {
         row.col(|ui| {
             shade(ui);
+            if locked && !(field == ItemField::UnitPrice || field == ItemField::Quantity && item.quantity_open) {
+                return if look == Look::Figure { widgets::figures(ui, stored) } else { widgets::plain(ui, stored) };
+            }
             let name = format!("{} {}", name.get(lang), node.oz);
             let response = scene.drafts.show(ui, Field::Item(item.id, field), look, &name, &stored);
             if response.gained_focus() {
@@ -358,6 +436,7 @@ fn item_row(row: &mut TableRow<'_, '_>, node: &ItemNode, next: Option<ItemId>, s
             }
             // Enter goes down the column, for filling in one price after the other.
             if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                let next = next.filter(|_| !locked || field == ItemField::UnitPrice);
                 scene.actions.extend(next.map(|next| Action::Edit(next, field)));
             }
         });
@@ -400,7 +479,9 @@ fn details(ui: &mut Ui, open: &OpenBoq, view: &BoqView, scene: &mut Scene<'_>) {
         Some(Selection::Section(id)) => {
             if let Some(node) = find_section(&open.tree, id) {
                 let sums = node.sums();
-                ui.label(RichText::new(format!("{} {}", kind(node.section.kind).get(lang), node.oz)).strong());
+                if !node.section.implied {
+                    ui.label(RichText::new(format!("{} {}", kind(node.section.kind).get(lang), node.oz)).strong());
+                }
                 ui.label(&node.section.title);
                 ui.add_space(6.0);
                 ui.label(format!("{} {} €", texts::SUM.get(lang), sums.net.format(lang)));
@@ -408,6 +489,15 @@ fn details(ui: &mut Ui, open: &OpenBoq, view: &BoqView, scene: &mut Scene<'_>) {
                     ui.label(RichText::new(unpriced(sums.unpriced, lang)).color(theme::palette(ui).warning));
                 }
                 section_findings(ui, open, &node.oz, lang);
+            }
+        }
+        Some(Selection::Note(id)) => {
+            if let Some(note) = find_note(&open.tree, id) {
+                ui.label(RichText::new(&note.title).strong());
+                ui.add_space(4.0);
+                if !note.text.is_empty() {
+                    widgets::read_only(ui, texts::LONG_TEXT.get(lang), &note.text);
+                }
             }
         }
         None => {
@@ -435,19 +525,36 @@ fn item_details(ui: &mut Ui, open: &OpenBoq, node: &ItemNode, scene: &mut Scene<
         scene.drafts.show(ui, Field::Item(item.id, field), look, name.get(lang), stored);
         ui.add_space(4.0);
     };
-    field(ui, scene, ItemField::Number, Look::Line, texts::NUMBER, &item.number);
-    field(ui, scene, ItemField::ShortText, Look::Lines(2), texts::SHORT_TEXT, &item.short_text);
-    let caption = widgets::caption(ui, texts::ITEM_KIND.get(lang));
-    let mut kind = item.kind;
-    let combo = ComboBox::from_id_salt("kind").width(ui.available_width()).truncate();
-    let combo = combo.selected_text(kind.name(lang)).show_ui(ui, |ui| {
-        for choice in ItemKind::ALL {
-            ui.selectable_value(&mut kind, choice, choice.name(lang));
+    let locked = open.tree.boq.tender.is_some();
+    if locked {
+        widgets::read_only(ui, texts::SHORT_TEXT.get(lang), &item.short_text);
+        ui.add_space(4.0);
+        for gap in open.bidder_texts.get(&item.id).into_iter().flatten() {
+            let name = format!("{} {}: {}", texts::BIDDER_TEXT.get(lang), gap.mark, gap.caption);
+            let name = name.trim_end_matches([':', ' ']);
+            widgets::caption(ui, name);
+            scene.drafts.show(ui, Field::BidderText(item.id, gap.mark), Look::Line, name, &gap.value);
+            ui.add_space(4.0);
         }
-    });
-    combo.response.labelled_by(caption.id);
-    if kind != item.kind {
-        scene.actions.push(Action::SetKind(item.id, kind));
+    } else {
+        field(ui, scene, ItemField::Number, Look::Line, texts::NUMBER, &item.number);
+        field(ui, scene, ItemField::ShortText, Look::Lines(2), texts::SHORT_TEXT, &item.short_text);
+    }
+    let caption = widgets::caption(ui, texts::ITEM_KIND.get(lang));
+    if locked {
+        ui.label(item.kind.name(lang));
+    } else {
+        let mut kind = item.kind;
+        let combo = ComboBox::from_id_salt("kind").width(ui.available_width()).truncate();
+        let combo = combo.selected_text(kind.name(lang)).show_ui(ui, |ui| {
+            for choice in ItemKind::ALL {
+                ui.selectable_value(&mut kind, choice, choice.name(lang));
+            }
+        });
+        combo.response.labelled_by(caption.id);
+        if kind != item.kind {
+            scene.actions.push(Action::SetKind(item.id, kind));
+        }
     }
     if let Some(base) = open.tree.base_of(item) {
         let text = format!("{} {} {}", texts::ALTERNATIVE_TO.get(lang), base.oz, base.item.short_text);
@@ -469,7 +576,11 @@ fn item_details(ui: &mut Ui, open: &OpenBoq, node: &ItemNode, scene: &mut Scene<
     }
     ui.add_space(4.0);
     // Last, because it can be pages long.
-    field(ui, scene, ItemField::LongText, Look::Lines(10), texts::LONG_TEXT, &item.long_text);
+    if locked {
+        widgets::read_only(ui, texts::LONG_TEXT.get(lang), &item.long_text);
+    } else {
+        field(ui, scene, ItemField::LongText, Look::Lines(10), texts::LONG_TEXT, &item.long_text);
+    }
 }
 
 fn unpriced(count: usize, lang: Lang) -> String {
@@ -537,7 +648,7 @@ fn severity(finding: &Finding, ui: &Ui) -> (Text, Color32) {
 
 fn findings(ui: &mut Ui, open: &OpenBoq, scene: &mut Scene<'_>) {
     let mut lines = Vec::new();
-    rows(&open.tree.sections, 0, &mut lines);
+    rows(open.tree.entries(), 0, &mut lines);
     let target = |finding: &Finding| match finding.item_id {
         Some(id) => Some(Selection::Item(id)),
         None => lines.iter().find_map(|row| match row {

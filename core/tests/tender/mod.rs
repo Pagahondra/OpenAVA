@@ -14,6 +14,8 @@ pub const TENDER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <AwardInfo>
       <Cur>EUR</Cur>
       <OpenDate>2027-02-15</OpenDate><OpenTime>10:30:00</OpenTime>
+      <SubmLoc>Rathaus, Zimmer 7</SubmLoc>
+      <CnstStart>2027-05-03</CnstStart><CnstEnd>2027-11-30</CnstEnd>
     </AwardInfo>
     <OWN>
       <Address>
@@ -22,6 +24,7 @@ pub const TENDER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
       </Address>
       <AwardNo>M-2027-04</AwardNo>
     </OWN>
+    <CnstSite><CnstSiteName>Baufeld am Musterplatz</CnstSiteName></CnstSite>
     <AddText>
       <OutlineAddText><p><span>Vertragsbedingungen</span></p></OutlineAddText>
       <DetailAddText><p><span>Es gilt die VOB.</span></p></DetailAddText>

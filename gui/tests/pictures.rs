@@ -80,4 +80,27 @@ fn all_views() {
     window.get_by(|n| n.label().is_some_and(|l| l.starts_with("{Breite}"))).click();
     window.run();
     picture(&mut window, "9-crowded-dialog");
+
+    let mut window = common::window(small());
+    window.ctx.set_theme(Theme::Light);
+    open_tender(&mut window, "picture.x83", tender::TENDER);
+    picture(&mut window, "13-import");
+    press(&mut window, "Einlesen");
+    for (oz, price) in [("01.01.0010", "84,50"), ("01.01.0010.A", "92"), ("02.0010", "12.500")] {
+        enter(&mut window, &format!("EP € {oz}"), price);
+    }
+    window.get_by_label("01.01.0010").click();
+    window.run();
+    window.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Prüfung"))).click();
+    window.run();
+    picture(&mut window, "14-tender");
+    window.get_by_label("Vorbemerkungen").click();
+    window.run();
+    picture(&mut window, "15-note");
+
+    let mut window = common::window(small());
+    window.ctx.set_theme(Theme::Light);
+    window.set_size(eframe::egui::vec2(1100.0, 700.0));
+    open_tender(&mut window, "crowded picture.x83", &crowded_tender());
+    picture(&mut window, "16-crowded-import");
 }

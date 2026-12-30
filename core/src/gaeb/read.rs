@@ -6,6 +6,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 
 use super::text::{LocalName, Plain};
 use super::{GaebError, MAX_FILE, Notice, NoticeCode, Tender, TenderEntry, TenderItem, TenderSection, decode};
+use crate::date::format_date;
 use crate::error::{Field, Result};
 use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, TenderInfo};
 use crate::number::{Quantity, parse_percent};
@@ -46,6 +47,23 @@ const KNOWN_IN_ITEM: &[&str] = &[
 ];
 const KNOWN_IN_SECTION: &[&str] =
     &["LblTx", "CPVCode", "ALNBGroupNo", "ALNBSerNo", "NotApplBoQ", "CtlgAssign", "BoQBody"];
+
+const KNOWN_IN_AWARD: &[&str] = &["DP", "AwardInfo", "OWN", "Requester", "CnstSite", "NotifSite", "AddText", "BoQ"];
+
+/// What a bidder wants to know about the tender itself.
+const DATES: &[(&str, &str)] = &[
+    ("BidDate", "Angebotsdatum"),
+    ("EvalEnd", "Ende der Zuschlagsfrist"),
+    ("CnstStart", "Voraussichtlicher Beginn der Ausführung"),
+    ("CnstEnd", "Voraussichtliches Ende der Ausführung"),
+    ("WarrEnd", "Ende der Gewährleistung"),
+];
+const FACTS: &[(&str, &str, &str)] = &[
+    ("SubmLoc", "Ort der Abgabe", ""),
+    ("AcceptType", "Art der Abnahme", ""),
+    ("PerformPcnt", "Ausführungsbürgschaft", " %"),
+    ("WarrantPcnt", "Gewährleistungsbürgschaft", " %"),
+];
 
 pub fn tender(file: &[u8]) -> Result<Tender> {
     if file.len() > MAX_FILE {
@@ -152,7 +170,8 @@ impl Reader<'_> {
 
         // Conditions and the like come before the LV.
         let owner = child(award, "OWN");
-        let mut entries = Vec::new();
+        let mut entries = vec![self.about(project, award, award_info)?];
+        entries.retain(|entry| !matches!(entry, TenderEntry::Note { text, .. } if text.is_empty()));
         for place in [project, owner, Some(award), Some(root)].into_iter().flatten() {
             for node in children(place, "AddText") {
                 let title = child(node, "OutlineAddText").map(|n| self.plain(n, "").line()).unwrap_or_default();
@@ -176,9 +195,7 @@ impl Reader<'_> {
         if children(boq, "LotGrp").next().is_some() {
             self.notice(NoticeCode::LotGroups, "", "");
         }
-        if child(award, "WgChange").is_some() {
-            self.ignored.insert("WgChange".into(), (1, String::new()));
-        }
+        self.unexpected(award, KNOWN_IN_AWARD, "");
         let asked = boq.descendants().filter(|n| n.has_tag_name_in("UPBkdn") && n.text() == Some("Yes")).count();
         if asked > 0 {
             self.notice(NoticeCode::PriceBreakdown, "", &asked.to_string());
@@ -209,6 +226,45 @@ impl Reader<'_> {
             entries,
             file: file.to_vec(),
         })
+    }
+
+    /// Dates and places of the tender as a text at the beginning of the LV.
+    fn about(
+        &mut self,
+        project: Option<Node<'_, '_>>,
+        award: Node<'_, '_>,
+        info: Option<Node<'_, '_>>,
+    ) -> Result<TenderEntry> {
+        let mut lines = Vec::new();
+        if let Some(info) = info {
+            for &(name, label) in DATES {
+                lines.push((label, format_date(&line(info, name), Lang::De)));
+            }
+            for &(name, label, unit) in FACTS {
+                let value = line(info, name);
+                lines.push((label, if value.is_empty() { value } else { format!("{value}{unit}") }));
+            }
+            let duration =
+                [line(info, "WarrDur"), line(info, "WarrUnit").replace("Years", "Jahre").replace("Months", "Monate")];
+            lines.push(("Dauer der Gewährleistung", duration.join(" ").trim().to_owned()));
+        }
+        for (name, label) in [("CnstSite", "Ausführungsort"), ("Requester", "Bedarfsträger")] {
+            for site in children(award, name) {
+                let name = first_of([line(site, "CnstSiteName"), line(site, "RequestName")]);
+                let place = child(site, "Address").map(address).unwrap_or_default().replace('\n', ", ");
+                lines.push((label, [name, place].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ")));
+            }
+        }
+        if let Some(project) = project {
+            if child(project, "AlterBidPerm").is_some() {
+                lines.push(("Nebenangebote", "zugelassen".into()));
+            }
+            let description = child(project, "Descrip").map(|n| self.plain(n, "").text).unwrap_or_default();
+            lines.push(("Projekt", description.trim().to_owned()));
+        }
+        let lines = lines.into_iter().filter(|(_, value)| !value.is_empty());
+        let text = lines.map(|(label, value)| format!("{label}: {value}")).collect::<Vec<_>>().join("\n");
+        note("Angaben zur Vergabe".into(), &text)
     }
 
     fn body(&mut self, body: Node<'_, '_>, place: Place<'_>) -> Result<Vec<TenderEntry>> {

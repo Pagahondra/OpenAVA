@@ -31,6 +31,22 @@ texts! {
     NO_BOQ_HINT: "Links ein LV auswählen oder über das Menü des Projekts ein neues anlegen.",
         "Pick an LV on the left, or create one through the project's menu.";
 
+    // Tender
+    IMPORT: "Ausschreibung einlesen …", "Import tender …";
+    IMPORT_HINT: "GAEB-Datei eines Auftraggebers, zum Beispiel .x83", "GAEB file of a client, such as .x83";
+    IMPORT_VERB: "Einlesen", "Import";
+    GAEB_FILE: "GAEB-Ausschreibung", "GAEB tender";
+    ALL_FILES: "Alle Dateien", "All files";
+    CLIENT_OF_TENDER: "Auftraggeber", "Client";
+    AWARD_NUMBER: "Vergabenummer", "Tender number";
+    OPENING: "Eröffnungstermin", "Opening of the offers";
+    POSITIONS: "Positionen", "Positions";
+    INTO_PROJECT: "Projekt", "Project";
+    INTO_NEW: "Neues Projekt:", "New project:";
+    NOTICES: "Bitte beachten:", "Please note:";
+    LOCKED: "Vom Auftraggeber, Texte und Mengen gesperrt", "From the client, texts and quantities locked";
+    BIDDER_TEXT: "Bieterangabe", "Bidder's entry";
+
     // LV
     NEW_BOQ: "Neues LV", "New LV";
     EDIT_BOQ: "LV bearbeiten", "Edit LV";

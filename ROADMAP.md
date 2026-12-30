@@ -11,7 +11,8 @@ when it is merged to `main` with its tests.
 
 Projects, LVs with Lose, Titel and positions, exact prices with VAT, a catalogue of texts with dated
 prices, DIN 276 cost groups, checks and the offer as a PDF work, in a native window in German and
-English. Nothing can be exchanged through GAEB yet, and there are no packages to install.
+English. A tender in GAEB DA XML can be read and priced, but not sent back as a file yet, and there are no
+packages to install.
 
 ## 2. How the order was chosen
 
@@ -34,7 +35,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] Desktop window: projects, LV table, position editor, catalogue
 - [x] **PDF offer**: letterhead, client, offer number and date, validity, opening and closing text, sums
       per Titel, VAT, page numbers
-- [ ] **GAEB import** of a tender (X83, versions 3.2 and 3.3). What OpenAVA cannot represent is named, never
+- [x] **GAEB import** of a tender (X83, versions 3.2 and 3.3). What OpenAVA cannot represent is named, never
       dropped silently
 - [x] **Bedarfs- and Alternativpositionen**, because tenders contain them: priced, but not part of the sum
 - [ ] **GAEB export**: the priced offer (X84) and an LV of one's own (X83)
@@ -107,9 +108,9 @@ types plus markups equals the offer to the cent.
 - **Unsigned packages.** Windows and macOS warn about programs without a paid certificate. The first releases
   come without one, and the download page says so.
 
-- **Flathub later.** It reaches more people, but refuses very young programs and packaging files written with AI,
-  and wants to be told about AI-written code. A person has to prepare and submit that. Until then
-  our own repository does the job.
+- **No Flathub for now.** It reaches more people, but refuses very young programs and packaging files written with AI,
+  and wants to be told about AI-written code. A person has to prepare and submit that. Our own
+  repository does the job.
 - **The key that signs the repository** has to be kept offline as well. Without it every user would have to add the
   repository again.
 
