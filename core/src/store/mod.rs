@@ -28,13 +28,23 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens the file, creating or upgrading it if needed.
+    /// Opens the file, creating it with its folder or upgrading it if needed.
     pub fn open(path: &Path) -> Result<Self> {
+        if let Some(folder) = path.parent() {
+            // If this fails, opening the file reports it.
+            let _ = std::fs::create_dir_all(folder);
+        }
         Self::prepare(Connection::open(path)?)
     }
 
     pub fn open_in_memory() -> Result<Self> {
         Self::prepare(Connection::open_in_memory()?)
+    }
+
+    /// A number that changes when another connection has written to the file, for example the
+    /// assistant's. Own changes leave it as it is.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
     }
 
     fn prepare(conn: Connection) -> Result<Self> {

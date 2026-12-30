@@ -41,6 +41,16 @@ impl Store {
         project(&self.conn, id)
     }
 
+    pub fn update_project(&mut self, id: ProjectId, name: &str, description: &str) -> Result<Project> {
+        let name = text::required_line(Field::Name, name, 60)?;
+        let description = text::line(Field::Description, description, 100)?;
+        self.write(|tx| {
+            let sql = "UPDATE projects SET name = ?2, description = ?3 WHERE id = ?1";
+            affected(tx.execute(sql, params![id, name, description])?, Entity::Project)?;
+            project(tx, id)
+        })
+    }
+
     /// Deletes the project with all its LVs.
     pub fn delete_project(&mut self, id: ProjectId) -> Result<()> {
         affected(self.conn.execute("DELETE FROM projects WHERE id = ?1", [id])?, Entity::Project)
@@ -53,9 +63,7 @@ impl Store {
         if !(1..=4).contains(&level_digits) || !(1..=9).contains(&item_digits) {
             return Err(Error::Invalid(Field::Layout, Problem::OutOfRange));
         }
-        if new.vat_basis_points > 10_000 {
-            return Err(Error::Invalid(Field::Vat, Problem::OutOfRange));
-        }
+        check_vat(new.vat_basis_points)?;
         self.write(|tx| {
             project(tx, project_id)?;
             let inserted = tx.execute(
@@ -73,6 +81,21 @@ impl Store {
         let mut query = self.conn.prepare(&sql)?;
         let rows = query.query_map([project_id], read_boq)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The layout of the OZ stays, because the existing numbers depend on it.
+    pub fn update_boq(&mut self, id: BoqId, name: &str, title: &str, vat_basis_points: u32) -> Result<Boq> {
+        let name = text::required_line(Field::Name, name, 20)?;
+        let title = text::required_line(Field::Title, title, 60)?;
+        check_vat(vat_basis_points)?;
+        self.write(|tx| {
+            let updated = tx.execute(
+                "UPDATE boqs SET name = ?2, title = ?3, vat_basis_points = ?4 WHERE id = ?1",
+                params![id, name, title, vat_basis_points],
+            );
+            affected(or_taken(updated, || Error::NameTaken(name.clone()))?, Entity::Boq)?;
+            boq(tx, id)
+        })
     }
 
     pub fn delete_boq(&mut self, id: BoqId) -> Result<()> {
@@ -198,6 +221,22 @@ impl Store {
         })
     }
 
+    /// Adds a copy at the end of the same title. It keeps its link to the catalogue.
+    pub fn duplicate_item(&mut self, id: ItemId) -> Result<Item> {
+        self.write(|tx| {
+            let Item { section_id, short_text, long_text, quantity, unit, unit_price, cost_group, .. } = item(tx, id)?;
+            let new = NewItem { number: None, short_text, long_text, quantity, unit, unit_price, cost_group };
+            let copy = insert_item(tx, section_id, &new)?;
+            tx.execute(
+                "UPDATE items SET (catalog_entry_id, catalog_price_milli) =
+                     (SELECT catalog_entry_id, catalog_price_milli FROM items WHERE id = ?2)
+                 WHERE id = ?1",
+                params![copy.id, id],
+            )?;
+            item(tx, copy.id)
+        })
+    }
+
     pub fn delete_item(&mut self, id: ItemId) -> Result<()> {
         affected(self.conn.execute("DELETE FROM items WHERE id = ?1", [id])?, Entity::Item)
     }
@@ -279,6 +318,10 @@ pub(super) fn insert_item(conn: &Connection, section_id: SectionId, new: &NewIte
 pub(super) fn item(conn: &Connection, id: ItemId) -> Result<Item> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = ?1");
     found(conn.query_row(&sql, [id], read_item), Entity::Item)
+}
+
+fn check_vat(basis_points: u32) -> Result<()> {
+    if basis_points > 10_000 { Err(Error::Invalid(Field::Vat, Problem::OutOfRange)) } else { Ok(()) }
 }
 
 fn check_total(item: &Item) -> Result<()> {

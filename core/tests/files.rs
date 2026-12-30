@@ -99,3 +99,24 @@ fn several_connections_write_at_the_same_time() {
     assert_eq!(tree.items().len(), 100);
     assert_eq!(tree.items()[99].item.number, "1000");
 }
+
+#[test]
+fn a_missing_folder_is_created() {
+    let folder = Folder::new("folder");
+    let path = folder.0.join("a/b/test.db");
+    Store::open(&path).unwrap();
+    assert!(path.exists());
+}
+
+/// How the application notices that the assistant has written something.
+#[test]
+fn changes_of_others_are_noticed() {
+    let folder = Folder::new("version");
+    let mut mine = Store::open(&folder.file()).unwrap();
+    let mut other = Store::open(&folder.file()).unwrap();
+    let before = mine.data_version().unwrap();
+    mine.create_project("Eigenes", "").unwrap();
+    assert_eq!(mine.data_version().unwrap(), before);
+    other.create_project("Fremdes", "").unwrap();
+    assert_ne!(mine.data_version().unwrap(), before);
+}

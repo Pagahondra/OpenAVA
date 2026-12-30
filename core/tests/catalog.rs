@@ -185,3 +185,15 @@ fn the_check_names_what_is_missing() {
     store.update_item(id, &complete).unwrap();
     assert!(codes(&store).is_empty());
 }
+
+#[test]
+fn a_copied_position_still_knows_its_catalogue_price() {
+    let (mut store, boq, title) = with_title();
+    let id = store.add_catalog_entry(&entry("Estrich", ""), Some(&dated("20", None))).unwrap().id;
+    let original = store.insert_from_catalog(title, id, Quantity::parse("1").unwrap(), &HashMap::new()).unwrap();
+    let copy = store.duplicate_item(original.id).unwrap();
+    assert_eq!((copy.catalog_entry_id, copy.catalog_price), (Some(id), Some(price("20"))));
+
+    store.add_catalog_price(id, &dated("25", None)).unwrap();
+    assert_eq!(store.outdated_catalog_prices(boq).unwrap().len(), 2);
+}

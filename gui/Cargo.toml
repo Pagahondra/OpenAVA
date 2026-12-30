@@ -12,6 +12,14 @@ path = "src/main.rs"
 
 [dependencies]
 openava-core.workspace = true
+# `persistence` remembers window size and settings.
+eframe = { version = "0.38", features = ["persistence"] }
+egui_extras = { version = "0.38", default-features = false }
+
+[dev-dependencies]
+# Drives the window like a user does; `wgpu` renders it to a picture.
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

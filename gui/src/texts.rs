@@ -1,0 +1,132 @@
+//! What the interface says. Domain terms (LV, OZ, Titel, Los, EP, GP) stay German in English, too.
+
+use openava_core::i18n::Text;
+
+macro_rules! texts {
+    ($($name:ident: $de:literal, $en:literal;)*) => {
+        $(pub const $name: Text = Text::new($de, $en);)*
+    };
+}
+
+texts! {
+    // Window
+    TAB_BOQ: "Leistungsverzeichnis", "LV";
+    TAB_CATALOG: "Katalog", "Catalogue";
+    THEME_LIGHT: "Hell", "Light";
+    THEME_DARK: "Dunkel", "Dark";
+    THEME_SWITCH: "Helle oder dunkle Darstellung", "Light or dark appearance";
+    LANGUAGE_SWITCH: "Sprache", "Language";
+    DISMISS: "Meldung schließen", "Dismiss message";
+
+    // Projects
+    PROJECTS: "Projekte", "Projects";
+    NEW_PROJECT: "Neues Projekt", "New project";
+    EDIT_PROJECT: "Projekt bearbeiten", "Edit project";
+    DELETE_PROJECT: "Projekt löschen", "Delete project";
+    PROJECT_MENU: "Menü für", "Menu for";
+    NO_PROJECTS: "Noch kein Projekt", "No projects yet";
+    NO_PROJECTS_HINT: "Ein Projekt fasst die LVs eines Bauvorhabens zusammen.",
+        "A project holds the LVs of one construction project.";
+    NO_BOQ: "Kein LV geöffnet", "No LV open";
+    NO_BOQ_HINT: "Links ein LV auswählen oder über das Menü des Projekts ein neues anlegen.",
+        "Pick an LV on the left, or create one through the project's menu.";
+
+    // LV
+    NEW_BOQ: "Neues LV", "New LV";
+    EDIT_BOQ: "LV bearbeiten", "Edit LV";
+    DELETE_BOQ: "LV löschen", "Delete LV";
+    EMPTY_BOQ_HINT: "Das LV ist leer. Mit „+ Titel“ beginnen, dann Positionen hinzufügen.",
+        "The LV is empty. Start with \"+ Titel\", then add positions.";
+    ADD_TITLE: "+ Titel", "+ Titel";
+    ADD_SUBTITLE: "+ Untertitel", "+ Sub-Titel";
+    ADD_LOT: "+ Los", "+ Los";
+    ADD_ITEM: "+ Position", "+ Position";
+    FROM_CATALOG: "Aus Katalog …", "From catalogue …";
+    DUPLICATE: "Kopieren", "Duplicate";
+    DELETE: "Löschen", "Delete";
+    DELETE_TIP: "Ausgewählten Titel oder ausgewählte Position löschen", "Delete the selected Titel or position";
+    PICK_TITLE_FIRST: "Zuerst einen Titel auswählen", "Select a Titel first";
+    PICK_ITEM_FIRST: "Zuerst eine Position auswählen", "Select a position first";
+    NEW_TITLE_NAME: "Neuer Titel", "New Titel";
+    NEW_LOT_NAME: "Neues Los", "New Los";
+    OZ: "OZ", "OZ";
+    SHORT_TEXT: "Kurztext", "Short text";
+    LONG_TEXT: "Langtext", "Long text";
+    QUANTITY: "Menge", "Quantity";
+    UNIT: "Einheit", "Unit";
+    UNIT_PRICE: "EP €", "EP €";
+    TOTAL: "GP €", "GP €";
+    COST_GROUP_SHORT: "KG", "KG";
+    TITLE: "Titel", "Titel";
+    LOT: "Los", "Los";
+    NUMBER: "Nummer", "Number";
+    COST_GROUP: "Kostengruppe (DIN 276)", "Cost group (DIN 276)";
+    NO_COST_GROUP: "Keine", "None";
+    SEARCH_COST_GROUP: "Nummer oder Bezeichnung", "Number or heading";
+    ORIGIN: "Herkunft", "Origin";
+    ORIGIN_CATALOG: "Aus dem Katalog, Preis damals", "From the catalogue, price at that time";
+    SAVE_TO_CATALOG: "In den Katalog übernehmen …", "Save to catalogue …";
+    NOTHING_SELECTED: "Eine Zeile auswählen, um hier Langtext und Kostengruppe zu bearbeiten.",
+        "Select a row to edit its long text and cost group here.";
+    SUM: "Summe", "Sum";
+    NET: "Netto", "Net";
+    VAT: "USt.", "VAT";
+    GROSS: "Brutto", "Gross";
+    UNPRICED_ONE: "Position ohne Preis", "position without a price";
+    UNPRICED_MANY: "Positionen ohne Preis", "positions without a price";
+    CHECK: "Prüfung", "Check";
+    CHECK_FINE: "Prüfung: keine Hinweise", "Check: nothing to report";
+    ERROR_ONE: "Fehler", "error";
+    ERROR_MANY: "Fehler", "errors";
+    WARNING_ONE: "Warnung", "warning";
+    WARNING_MANY: "Warnungen", "warnings";
+    HINT_ONE: "Hinweis", "hint";
+    HINT_MANY: "Hinweise", "hints";
+
+    // Catalogue
+    SEARCH: "Suchen", "Search";
+    SEARCH_HINT: "Stichwörter, zum Beispiel: beton wand", "Words, for example: beton wand";
+    ADD_ENTRY: "+ Eintrag", "+ Entry";
+    NEW_ENTRY: "Neuer Katalogeintrag", "New catalogue entry";
+    NO_ENTRIES: "Der Katalog ist noch leer.", "The catalogue is still empty.";
+    NO_ENTRIES_HINT: "Einen Eintrag anlegen oder im LV eine Position in den Katalog übernehmen.",
+        "Create an entry, or save a position of an LV to the catalogue.";
+    NOTHING_FOUND: "Nichts gefunden", "Nothing found";
+    PICK_ENTRY_FIRST: "Zuerst einen Eintrag auswählen", "Select an entry first";
+    TRADE: "Gewerk", "Trade";
+    PLACEHOLDER_HINT: "Platzhalter wie {Dicke} werden beim Einfügen abgefragt.",
+        "Placeholders such as {Dicke} are asked for on insertion.";
+    ENTRY_NOT_SELECTED: "Einen Eintrag auswählen, um Texte und Preise zu bearbeiten.",
+        "Select an entry to edit its texts and prices.";
+    PRICES: "Preise", "Prices";
+    ADD_PRICE: "+ Preis", "+ Price";
+    NEW_PRICE: "Neuer Preis", "New price";
+    NO_PRICES: "Noch kein Preis hinterlegt", "No price stored yet";
+    VALID_FROM: "Gültig ab", "Valid from";
+    VALID_FROM_HINT: "leer = heute", "empty = today";
+    SOURCE: "Quelle", "Source";
+    SOURCE_CALCULATION: "Kalkulation", "Calculation";
+    SOURCE_SUPPLIER: "Lieferant", "Supplier";
+    SOURCE_OFFER: "Angebot", "Offer";
+    SOURCE_OTHER: "Sonstige", "Other";
+    NOTE: "Notiz", "Note";
+    PRICE: "Einheitspreis €", "Unit price €";
+    DELETE_PRICE: "Preis löschen", "Delete price";
+
+    // Dialogs
+    NAME: "Name", "Name";
+    NAME_HINT: "höchstens 20 Zeichen, z. B. LV 01", "at most 20 characters, e.g. LV 01";
+    HEADING: "Bezeichnung", "Title";
+    DESCRIPTION: "Beschreibung", "Description";
+    VAT_RATE: "Umsatzsteuer %", "VAT %";
+    CANCEL: "Abbrechen", "Cancel";
+    SAVE: "Speichern", "Save";
+    CREATE: "Anlegen", "Create";
+    INSERT: "Einfügen", "Insert";
+    REALLY_DELETE: "Endgültig löschen?", "Delete for good?";
+    DELETES_CONTENTS: "Alles darin wird mitgelöscht. Das lässt sich nicht rückgängig machen.",
+        "Everything in it is deleted as well. This cannot be undone.";
+    NO_UNDO: "Das lässt sich nicht rückgängig machen.", "This cannot be undone.";
+    KEEPS_POSITIONS: "Positionen, die daraus entstanden sind, bleiben unverändert.",
+        "Positions made from it stay as they are.";
+}
