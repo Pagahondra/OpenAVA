@@ -4,7 +4,7 @@ use super::offer::{Content, lay_out};
 use super::sheet::{HEIGHT, Page, WIDTH};
 use crate::i18n::Lang;
 use crate::model::*;
-use crate::number::{Quantity, UnitPrice};
+use crate::number::{Percent, Quantity, UnitPrice};
 use crate::store::Store;
 
 /// Left, top, right and bottom of the visible letters, roughly, sorted by the top.
@@ -181,8 +181,12 @@ fn a_clients_lv() {
     store.save_company(&Company { name: "Musterbau".into(), ..Company::default() }).unwrap();
     let read = crate::gaeb::read(tender::TENDER.as_bytes()).unwrap();
     let boq = store.import_tender(None, &read).unwrap().id;
-    let item = store.boq_tree(boq).unwrap().items()[0].item.id;
-    store.fill_in(item, 1, "Musterschalung").unwrap();
+    let items: Vec<_> = store.boq_tree(boq).unwrap().items().iter().map(|node| node.item.id).collect();
+    store.fill_in(items[0], 1, "Musterschalung").unwrap();
+    let price = ItemPatch { unit_price: Some(Some(UnitPrice::parse("500").unwrap())), ..ItemPatch::default() };
+    store.update_item(items[4], &price).unwrap();
+    let percent = Percent::parse_in("3.5", Lang::En).unwrap();
+    store.update_item(items[5], &ItemPatch { percent: Some(Some(percent)), ..ItemPatch::default() }).unwrap();
     for (long_texts, notes) in [(true, 1), (false, 0)] {
         let offer = store.offer(boq, Lang::De).unwrap();
         store.save_offer(boq, &Offer { long_texts, ..offer }).unwrap();
@@ -192,6 +196,8 @@ fn a_clients_lv() {
         let count = |text: &str| all.iter().filter(|written| **written == text).count();
         assert_eq!(count("Vorbemerkungen"), notes);
         assert_eq!(count("Alle Maße sind am Bau zu prüfen."), notes);
+        // 3,5 % of 500,00
+        assert_eq!((count("Zuschlag auf 500,00 €"), count("3,50"), count("17,50")), (2, 1, 1));
         assert_eq!(count("Bieterangabe 1, Fabrikat der Schalung: Musterschalung"), 1);
         assert_eq!((count("Vergabenummer"), count("M-2027-04"), count("Stadt Musterstadt")), (1, 1, 1));
         assert_eq!(count("Alternative zu Position 01.01.0010, nicht in der Summe enthalten"), 1);

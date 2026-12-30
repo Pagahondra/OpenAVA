@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0002_offers.sql"),
     include_str!("../../migrations/0003_item_kinds.sql"),
     include_str!("../../migrations/0004_tenders.sql"),
+    include_str!("../../migrations/0005_surcharges.sql"),
 ];
 
 /// How long to wait for another process before giving up.

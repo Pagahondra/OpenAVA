@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use roxmltree::{Document, Node, ParsingOptions};
 
 use super::text::{LocalName, Plain};
-use super::{GaebError, MAX_FILE, Notice, NoticeCode, Tender, TenderEntry, TenderItem, TenderSection, decode};
+use super::{
+    GaebError, MAX_FILE, Notice, NoticeCode, Tender, TenderEntry, TenderItem, TenderSection, TenderSurcharge, decode,
+};
 use crate::date::format_date;
 use crate::error::{Field, Result};
-use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, TenderInfo};
+use crate::model::{Alternatives, BidderText, ItemKind, SectionKind, SurchargeOn, TenderInfo};
 use crate::number::{Quantity, parse_percent};
 use crate::{i18n::Lang, text};
 
@@ -16,6 +18,9 @@ use crate::{i18n::Lang, text};
 const MAX_NODES: u32 = 2_000_000;
 /// Far more than the schema allows; protects against files made to exhaust the stack.
 const MAX_DEPTH: u16 = 100;
+
+/// So many positions of a surcharge are named in its text; a longer list helps nobody.
+const MAX_NAMES: usize = 200;
 
 /// Read or deliberately left out, because it does not matter for the offer.
 const KNOWN_IN_ITEM: &[&str] = &[
@@ -44,6 +49,20 @@ const KNOWN_IN_ITEM: &[&str] = &[
     "SumDescr",
     "SubDescr",
     "QtyDeterm",
+];
+const KNOWN_IN_SURCHARGE: &[&str] = &[
+    "ALNGroupNo",
+    "ALNSerNo",
+    "Provis",
+    "HourIt",
+    "KeyIt",
+    "RefDescr",
+    "RefRNo",
+    "RefPerfNo",
+    "MarkupType",
+    "MarkupSubQty",
+    "Description",
+    "CtlgAssign",
 ];
 const KNOWN_IN_SECTION: &[&str] =
     &["LblTx", "CPVCode", "ALNBGroupNo", "ALNBSerNo", "NotApplBoQ", "CtlgAssign", "BoQBody"];
@@ -92,7 +111,14 @@ pub fn tender(file: &[u8]) -> Result<Tender> {
     let boq = child(award, "BoQ").ok_or(GaebError::NoBoq)?;
     let body = child(boq, "BoQBody").ok_or(GaebError::NoBoq)?;
 
-    let mut reader = Reader { numbers: numbers(boq), notices: Vec::new(), ignored: BTreeMap::new(), vat: Vec::new() };
+    let mut reader = Reader {
+        numbers: numbers(boq),
+        notices: Vec::new(),
+        ignored: BTreeMap::new(),
+        vat: Vec::new(),
+        items: HashSet::new(),
+        listed: Vec::new(),
+    };
     let version = child(root, "GAEBInfo").map(|info| line(info, "Version")).unwrap_or_default();
     if !matches!(version.as_str(), "3.2" | "3.3") {
         reader.notice(NoticeCode::Version, "", &version);
@@ -131,6 +157,10 @@ struct Reader<'a> {
     ignored: BTreeMap<String, (usize, String)>,
     /// The VAT rates of the positions with their OZ.
     vat: Vec<(u32, String)>,
+    /// The IDs of the positions that a surcharge can apply to.
+    items: HashSet<String>,
+    /// The Zuschlagspositionen with the IDs they refer to.
+    listed: Vec<(String, Vec<String>)>,
 }
 
 /// Where in the LV the reader is.
@@ -192,6 +222,11 @@ impl Reader<'_> {
             entries.extend(content);
         }
 
+        for (oz, ids) in std::mem::take(&mut self.listed) {
+            if ids.iter().any(|id| !self.items.contains(id)) {
+                self.notice(NoticeCode::Surcharge, &oz, "");
+            }
+        }
         if children(boq, "LotGrp").next().is_some() {
             self.notice(NoticeCode::LotGroups, "", "");
         }
@@ -296,12 +331,7 @@ impl Reader<'_> {
                     }
                     entries.push(note(title, &parts.join("\n\n"))?);
                 }
-                "MarkupItem" => {
-                    let oz = format!("{}{}", place.prefix, number(child, place.prefix)?);
-                    let (short, long, _) = self.described(child, &oz)?;
-                    self.notice(NoticeCode::Surcharge, &oz, "");
-                    entries.push(note(format!("Zuschlagsposition {oz} {short}"), &long)?);
-                }
+                "MarkupItem" => entries.push(self.surcharge(child, place, used)?),
                 other => self.ignore(other, place.prefix.trim_end_matches('.')),
             }
         }
@@ -368,8 +398,7 @@ impl Reader<'_> {
             // „Pauschal“ often comes without a quantity.
             if yes(node, "LumpSumItem") { Quantity::parse("1")? } else { Quantity::ZERO }
         } else {
-            Quantity::parse(written.strip_prefix('+').unwrap_or(&written))
-                .map_err(|_| GaebError::Quantity { oz: oz.clone(), text: written.clone() })?
+            quantity(&written, &oz)?
         };
         let full_unit = line(node, "QU");
         let unit = cut(&full_unit, 4);
@@ -377,16 +406,11 @@ impl Reader<'_> {
             self.notice(NoticeCode::UnitCut, &oz, &full_unit);
         }
 
-        let alternatives = match (line(node, "ALNGroupNo").parse(), line(node, "ALNSerNo").parse()) {
-            (Ok(group), Ok(serial)) if group <= 999 && serial <= 9 => Some(Alternatives { group, serial }),
-            _ => None,
-        };
-        let kind = match line(node, "Provis").as_str() {
-            _ if place.alternative || alternatives.is_some_and(|a| a.serial > 0) => ItemKind::Alternative,
-            "WithoutTotal" => ItemKind::Optional,
-            "WithTotal" => ItemKind::OptionalCounted,
-            _ => ItemKind::Normal,
-        };
+        let (kind, alternatives) = kind(node, place);
+        let id = node.attribute("ID").unwrap_or_default().to_owned();
+        if !id.is_empty() {
+            self.items.insert(id.clone());
+        }
         Ok(TenderEntry::Item(Box::new(TenderItem {
             number,
             short_text,
@@ -397,6 +421,67 @@ impl Reader<'_> {
             kind,
             alternatives,
             bidder_texts,
+            id,
+            surcharge: None,
+            marked: yes(node, "MarkupIt"),
+        })))
+    }
+
+    /// A percentage on other positions, which the bidder fills in.
+    fn surcharge(&mut self, node: Node<'_, '_>, place: Place<'_>, used: &mut HashSet<String>) -> Result<TenderEntry> {
+        let number = number(node, place.prefix)?;
+        let oz = format!("{}{number}", place.prefix);
+        if !used.insert(number.clone()) {
+            return Err(GaebError::NumberTwice(oz).into());
+        }
+        self.unexpected(node, KNOWN_IN_SURCHARGE, &oz);
+        let (short_text, long, bidder_texts) = self.described(node, &oz)?;
+        let on = match line(node, "MarkupType").as_str() {
+            "IdentAsMark" => SurchargeOn::Marked,
+            "AllInCat" => SurchargeOn::Preceding,
+            "ListInSubQty" => SurchargeOn::Listed,
+            other => return Err(GaebError::Surcharge { oz, text: cut(other, 40) }.into()),
+        };
+        let mut listed = Vec::new();
+        let mut names = Vec::new();
+        for part in children(node, "MarkupSubQty").filter(|_| on == SurchargeOn::Listed) {
+            let id = child(part, "RefItem").and_then(|n| n.attribute("IDRef")).unwrap_or_default();
+            let written = line(part, "SubQty");
+            let quantity = if written.is_empty() { None } else { Some(quantity(&written, &oz)?) };
+            let name = self.numbers.get(id).map_or("?", String::as_str);
+            names.push(match quantity {
+                Some(quantity) => format!("- {name}, Menge {}", quantity.to_de()),
+                None => format!("- {name}"),
+            });
+            listed.push((id.to_owned(), quantity));
+        }
+        if on == SurchargeOn::Listed {
+            if listed.is_empty() {
+                self.notice(NoticeCode::Surcharge, &oz, "");
+            }
+            self.listed.push((oz, listed.iter().map(|(id, _)| id.clone()).collect()));
+        }
+        let more = names.len().saturating_sub(MAX_NAMES);
+        names.truncate(MAX_NAMES);
+        if more > 0 {
+            names.push(format!("- und {more} weitere"));
+        }
+        let names = if names.is_empty() { String::new() } else { format!("Zuschlag auf:\n{}", names.join("\n")) };
+        let parts: Vec<_> = [self.reference(node), long, names].into_iter().filter(|part| !part.is_empty()).collect();
+        let (kind, alternatives) = kind(node, place);
+        Ok(TenderEntry::Item(Box::new(TenderItem {
+            number,
+            short_text,
+            long_text: text::long_text(&parts.join("\n\n"))?,
+            quantity: Quantity::ZERO,
+            quantity_open: false,
+            unit: "%".into(),
+            kind,
+            alternatives,
+            bidder_texts,
+            id: String::new(),
+            surcharge: Some(TenderSurcharge { on, listed }),
+            marked: false,
         })))
     }
 
@@ -496,6 +581,26 @@ impl Reader<'_> {
     fn notice(&mut self, code: NoticeCode, oz: &str, detail: &str) {
         self.notices.push(Notice { code, oz: oz.to_owned(), detail: cut(detail, text::MAX_LINE) });
     }
+}
+
+fn quantity(written: &str, oz: &str) -> Result<Quantity> {
+    let quantity = Quantity::parse(written.strip_prefix('+').unwrap_or(written));
+    quantity.map_err(|_| GaebError::Quantity { oz: oz.to_owned(), text: written.to_owned() }.into())
+}
+
+/// Whether a position counts, and what it is an alternative to.
+fn kind(node: Node<'_, '_>, place: Place<'_>) -> (ItemKind, Option<Alternatives>) {
+    let alternatives = match (line(node, "ALNGroupNo").parse(), line(node, "ALNSerNo").parse()) {
+        (Ok(group), Ok(serial)) if group <= 999 && serial <= 9 => Some(Alternatives { group, serial }),
+        _ => None,
+    };
+    let kind = match line(node, "Provis").as_str() {
+        _ if place.alternative || alternatives.is_some_and(|a| a.serial > 0) => ItemKind::Alternative,
+        "WithoutTotal" => ItemKind::Optional,
+        "WithTotal" => ItemKind::OptionalCounted,
+        _ => ItemKind::Normal,
+    };
+    (kind, alternatives)
 }
 
 fn note(title: String, text: &str) -> Result<TenderEntry> {

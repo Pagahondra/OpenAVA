@@ -118,6 +118,12 @@ pub const TENDER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
               <MarkupType>AllInCat</MarkupType>
               <Description><OutlineText><OutlTxt><TextOutlTxt><span>Zuschlag für Winterbau</span></TextOutlTxt></OutlTxt></OutlineText></Description>
             </MarkupItem>
+            <MarkupItem ID="M2" RNoPart="0030">
+              <MarkupType>ListInSubQty</MarkupType>
+              <MarkupSubQty><RefItem IDRef="I1"/><SubQty>10.000</SubQty></MarkupSubQty>
+              <MarkupSubQty><RefItem IDRef="I5"/></MarkupSubQty>
+              <Description><OutlineText><OutlTxt><TextOutlTxt><span>Zuschlag für Nachtarbeit</span></TextOutlTxt></OutlTxt></OutlineText></Description>
+            </MarkupItem>
           </Itemlist></BoQBody>
         </BoQCtgy>
         <BoQCtgy ID="C3" RNoPart="03">
@@ -151,6 +157,20 @@ pub fn around(body: &str) -> String {
     </BoQ>
   </Award>
 </GAEB>"#
+    )
+}
+
+/// A Zuschlagsposition of this kind, such as `AllInCat`, for these positions with parts of their quantities.
+pub fn surcharge(number: &str, kind: &str, on: &[(&str, Option<&str>)]) -> String {
+    let part = |quantity: &str| format!("<SubQty>{quantity}</SubQty>");
+    let on = on.iter().map(|(id, quantity)| {
+        let quantity = quantity.map(part).unwrap_or_default();
+        format!(r#"<MarkupSubQty><RefItem IDRef="I{id}"/>{quantity}</MarkupSubQty>"#)
+    });
+    format!(
+        r#"<MarkupItem ID="M{number}" RNoPart="{number}"><MarkupType>{kind}</MarkupType>{}<Description><OutlineText><OutlTxt>
+        <TextOutlTxt><span>Zuschlag</span></TextOutlTxt></OutlTxt></OutlineText></Description></MarkupItem>"#,
+        on.collect::<String>()
     )
 }
 

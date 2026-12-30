@@ -97,6 +97,12 @@ fn all_views() {
     window.get_by_label("Vorbemerkungen").click();
     window.run();
     picture(&mut window, "15-note");
+    for (oz, percent) in [("02.0020", "5"), ("02.0030", "2,5")] {
+        enter(&mut window, &format!("Zuschlag % {oz}"), percent);
+    }
+    window.get_by_label("02.0030").click();
+    window.run();
+    picture(&mut window, "17-surcharge");
 
     let mut window = common::window(small());
     window.ctx.set_theme(Theme::Light);

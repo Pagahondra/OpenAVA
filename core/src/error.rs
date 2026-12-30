@@ -51,6 +51,7 @@ pub enum Entity {
     CatalogEntry,
     CatalogPrice,
     BidderText,
+    Surcharge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,7 @@ pub enum Field {
     Intro,
     Closing,
     BidderText,
+    Surcharge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +111,7 @@ impl Entity {
             Self::CatalogEntry => Text::new("Katalogeintrag", "catalogue entry"),
             Self::CatalogPrice => Text::new("Katalogpreis", "catalogue price"),
             Self::BidderText => Text::new("Bieterangabe", "gap for the bidder"),
+            Self::Surcharge => Text::new("Zuschlagsposition", "Zuschlagsposition"),
         }
     }
 }
@@ -141,6 +144,7 @@ impl Field {
             Self::Intro => Text::new("Einleitung", "opening text"),
             Self::Closing => Text::new("Schlusstext", "closing text"),
             Self::BidderText => Text::new("Bieterangabe", "gap for the bidder"),
+            Self::Surcharge => Text::new("Zuschlag", "surcharge"),
         }
     }
 }

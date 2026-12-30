@@ -49,7 +49,7 @@ fn main() -> Result<()> {
                 item.quantity.to_de(),
                 item.unit,
                 item.unit_price.map(UnitPrice::to_de).unwrap_or_default(),
-                item.total().map(|t| t.to_de()).unwrap_or_default(),
+                node.total().map(|t| t.to_de()).unwrap_or_default(),
             );
         });
     }

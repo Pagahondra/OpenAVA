@@ -6,7 +6,7 @@ use crate::error::Result;
 use crate::gaeb::{Notice, NoticeCode};
 use crate::i18n::{Lang, Text};
 use crate::model::{BidderText, BoqId, ItemId, ItemKind, ItemNode, SectionNode};
-use crate::number::{Quantity, UnitPrice};
+use crate::number::{Percent, Quantity, UnitPrice};
 use crate::placeholder;
 use crate::store::Store;
 
@@ -28,6 +28,8 @@ pub enum Code {
     QuantityMissing,
     PriceMissing,
     PriceZero,
+    SurchargeMissing,
+    SurchargeZero,
     PlaceholderOpen,
     CatalogPriceChanged,
     BaseMissing,
@@ -67,6 +69,8 @@ impl Code {
             Self::QuantityMissing => "quantity_missing",
             Self::PriceMissing => "price_missing",
             Self::PriceZero => "price_zero",
+            Self::SurchargeMissing => "surcharge_missing",
+            Self::SurchargeZero => "surcharge_zero",
             Self::PlaceholderOpen => "placeholder_open",
             Self::CatalogPriceChanged => "catalog_price_changed",
             Self::BaseMissing => "base_missing",
@@ -79,9 +83,13 @@ impl Code {
     pub const fn severity(self) -> Severity {
         match self {
             Self::EmptyBoq | Self::ShortTextMissing | Self::UnitMissing | Self::PlaceholderOpen => Severity::Error,
-            Self::EmptySection | Self::QuantityMissing | Self::PriceMissing | Self::PriceZero | Self::BaseMissing => {
-                Severity::Warning
-            }
+            Self::EmptySection
+            | Self::QuantityMissing
+            | Self::PriceMissing
+            | Self::PriceZero
+            | Self::SurchargeMissing
+            | Self::SurchargeZero
+            | Self::BaseMissing => Severity::Warning,
             // The offer would be incomplete and might be excluded.
             Self::QuantityOpen | Self::BidderTextMissing => Severity::Error,
             Self::Tender(code) if code.is_warning() => Severity::Warning,
@@ -99,6 +107,8 @@ impl Code {
             Self::QuantityMissing => Text::new("Die Menge ist 0", "the quantity is 0"),
             Self::PriceMissing => Text::new("Der Einheitspreis fehlt", "the unit price is missing"),
             Self::PriceZero => Text::new("Der Einheitspreis ist 0", "the unit price is 0"),
+            Self::SurchargeMissing => Text::new("Der Zuschlag in Prozent fehlt", "the surcharge in percent is missing"),
+            Self::SurchargeZero => Text::new("Der Zuschlag ist 0 %", "the surcharge is 0 %"),
             Self::PlaceholderOpen => Text::new("Platzhalter nicht ausgefüllt", "placeholder not filled in"),
             Self::BaseMissing => Text::new(
                 "Die Position, zu der sie eine Alternative ist, fehlt",
@@ -201,10 +211,15 @@ impl Check {
                 found.push((Code::BaseMissing, None));
             }
         }
-        if item.quantity == Quantity::ZERO {
+        if item.quantity == Quantity::ZERO && item.surcharge.is_none() {
             found.push((if item.quantity_open { Code::QuantityOpen } else { Code::QuantityMissing }, None));
         }
         match item.unit_price {
+            _ if item.surcharge.is_some_and(|s| s.percent.is_none()) => found.push((Code::SurchargeMissing, None)),
+            _ if item.surcharge.is_some_and(|s| s.percent == Some(Percent::ZERO)) => {
+                found.push((Code::SurchargeZero, None));
+            }
+            None if item.surcharge.is_some() => {}
             None => found.push((Code::PriceMissing, None)),
             Some(UnitPrice::ZERO) => found.push((Code::PriceZero, None)),
             Some(price) => {

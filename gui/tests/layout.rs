@@ -83,6 +83,12 @@ fn tenders() {
         w.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Prüfung"))).click();
         w.run();
         look(&mut w, &format!("{name}: findings"));
+        if name == "crowded tender" {
+            enter(&mut w, "EP € 04.0001", "99.999,99");
+            enter(&mut w, "Zuschlag % 04.0100", "999,999999");
+            first_row(&mut w, "04.0100");
+            look(&mut w, "largest surcharge");
+        }
     }
 }
 

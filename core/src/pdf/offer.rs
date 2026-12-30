@@ -53,6 +53,7 @@ const OPTIONAL_COUNTED: Text = Text::new("Bedarfsposition, in der Summe enthalte
 const ALTERNATIVE_TO: Text = Text::new("Alternative zu Position", "alternative to position");
 const BIDDER_TEXT: Text = Text::new("Bieterangabe", "Bidder's entry");
 const AWARD_NUMBER: Text = Text::new("Vergabenummer", "Tender number");
+const SURCHARGE_ON: Text = Text::new("Zuschlag auf", "surcharge on");
 const NOT_IN_SUM: Text = Text::new("nicht in der Summe enthalten", "not included in the total");
 /// Stands where a position has no price.
 const NO_PRICE: &str = "–";
@@ -126,23 +127,31 @@ fn columns(content: &Content<'_>, sheets: &mut Sheets) -> Columns {
         CELL,
         &mut items
             .iter()
-            .filter_map(|node| node.item.total().map(|t| (node.item.kind, t)))
+            .filter_map(|node| node.total().map(|t| (node.item.kind, t)))
             .map(|(kind, t)| amount(kind, t, lang)),
     );
     let price = widest(EP, CELL, &mut items.iter().filter_map(|node| node.item.unit_price).map(|p| p.format(lang)));
     let unit = widest(UNIT, CELL, &mut items.iter().map(|node| node.item.unit.clone()));
-    let quantity = widest(QUANTITY, CELL, &mut items.iter().map(|node| node.item.quantity.format(lang)));
+    let quantity_width = widest(QUANTITY, CELL, &mut items.iter().map(|node| quantity(node, lang)));
 
     let price_right = RIGHT - total.max(single) - GAP;
     let unit = price_right - price - GAP - unit;
     let quantity_right = unit - GAP * 0.6;
-    let text_right = quantity_right - quantity - GAP;
+    let text_right = quantity_right - quantity_width - GAP;
     Columns { text: LEFT + oz + GAP, text_right, quantity_right, unit, price_right }
 }
 
 /// In brackets if it is not part of the sum.
 fn amount(kind: ItemKind, total: Money, lang: Lang) -> String {
     if kind.counts() { total.format(lang) } else { format!("({})", total.format(lang)) }
+}
+
+/// The percentage of a surcharge stands here, too, before the unit `%`.
+fn quantity(node: &ItemNode, lang: Lang) -> String {
+    match node.item.surcharge {
+        Some(surcharge) => surcharge.percent.map_or_else(|| NO_PRICE.to_owned(), |percent| percent.format(lang)),
+        None => node.item.quantity.format(lang),
+    }
 }
 
 fn numbers_of(section: &SectionNode, numbers: &mut Vec<String>) {
@@ -413,7 +422,11 @@ impl Layout<'_> {
                 None => format!("{}, {}", item.kind.name(lang), self.say(NOT_IN_SUM)),
             },
         };
-        let note = if note.is_empty() { Vec::new() } else { self.sheets.fonts.wrap(&note, SMALL, price - x) };
+        let mut note = if note.is_empty() { Vec::new() } else { self.sheets.fonts.wrap(&note, SMALL, price - x) };
+        if item.surcharge.is_some() {
+            let base = format!("{} {} €", self.say(SURCHARGE_ON), node.base.format(lang));
+            note.extend(self.sheets.fonts.wrap(&base, SMALL, price - x));
+        }
         let filled = self.content.bidder_texts.get(&item.id).into_iter().flatten().filter(|gap| !gap.value.is_empty());
         let filled: Vec<_> = filled
             .map(|gap| match gap.caption.as_str() {
@@ -430,12 +443,14 @@ impl Layout<'_> {
 
         let y = self.sheets.y;
         self.sheets.write(LEFT, y, &node.oz, CELL);
-        self.sheets.write_right(quantity, y, &item.quantity.format(lang), CELL);
+        self.sheets.write_right(quantity, y, &self::quantity(node, lang), CELL);
         let unit_text = self.sheets.fonts.writable(&item.unit);
         self.sheets.write(unit, y, &unit_text, CELL);
-        let price_text = item.unit_price.map_or_else(|| NO_PRICE.to_owned(), |price| price.format(lang));
-        self.sheets.write_right(price, y, &price_text, CELL);
-        let total = item.total().map_or_else(|| NO_PRICE.to_owned(), |total| amount(item.kind, total, lang));
+        if item.surcharge.is_none() {
+            let price_text = item.unit_price.map_or_else(|| NO_PRICE.to_owned(), |price| price.format(lang));
+            self.sheets.write_right(price, y, &price_text, CELL);
+        }
+        let total = node.total().map_or_else(|| NO_PRICE.to_owned(), |total| amount(item.kind, total, lang));
         self.sheets.write_right(RIGHT, y, &total, CELL);
 
         for (lines, style) in [(short, CELL_BOLD), (note, SMALL), (long, LONG_TEXT), (filled, CELL)] {

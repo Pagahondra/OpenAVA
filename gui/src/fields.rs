@@ -27,6 +27,8 @@ pub enum ItemField {
     Quantity,
     Unit,
     UnitPrice,
+    /// In place of the unit price of a Zuschlagsposition.
+    Percent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

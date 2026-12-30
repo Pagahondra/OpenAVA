@@ -67,12 +67,23 @@ fn a_large_tender() {
             )
         })
         .collect();
-    let file = tender::around(&titles);
+    // Surcharges on many positions; one of them on each position 25 times.
+    let numbers: Vec<_> = (1..=200).map(|i| format!("{i:04}")).cycle().take(5_000).collect();
+    let on: Vec<_> = numbers.iter().map(|number| (number.as_str(), Some("1"))).collect();
+    let surcharges: String = (1..=1_000).map(|n| tender::surcharge(&n.to_string(), "AllInCat", &[])).collect();
+    let last = format!(
+        r#"<BoQCtgy ID="C99" RNoPart="99"><LblTx><span>Zuschläge</span></LblTx>
+           <BoQBody><Itemlist>{}{surcharges}</Itemlist></BoQBody></BoQCtgy>"#,
+        tender::surcharge("0", "ListInSubQty", &on)
+    );
+    let file = tender::around(&(titles + &last));
     let tender = timed("reading a tender", Duration::from_secs(10), || gaeb::read(file.as_bytes()).unwrap());
     let mut store = Store::open_in_memory().unwrap();
     let boq = timed("storing it", Duration::from_secs(10), || store.import_tender(None, &tender).unwrap().id);
     let tree = timed("showing it", Duration::from_secs(3), || store.boq_tree(boq).unwrap());
-    assert_eq!(tree.items().len(), 5_000);
+    assert_eq!(tree.items().len(), 6_001);
+    let long_text = &tree.items()[5_000].item.long_text;
+    assert!(long_text.ends_with("- Position 25.0200, Menge 1,000\n- und 4800 weitere"), "{long_text}");
     timed("checking it", Duration::from_secs(3), || store.check_boq(boq).unwrap());
 }
 
