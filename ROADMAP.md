@@ -40,6 +40,9 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [ ] **GAEB export**: the priced offer (X84) and an LV of one's own (X83)
 - [ ] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
+- [ ] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release
+      workflow, so that Discover and GNOME Software offer every new version
+- [ ] **A copy of the data** before a new version changes the format of the file
 
 **Exit criteria**: an invented tender is imported, priced, and sent back as X84 and PDF without touching
 another program; both GAEB files are valid against the official schemas; the packages start on a computer
@@ -83,7 +86,7 @@ types plus markups equals the offer to the cent.
 ### 1.0: Dependable for one company
 
 - [ ] GAEB DA XML 3.4, and import of the older GAEB 90 and GAEB 2000 files that are still in use
-- [ ] Updates from within the program
+- [ ] Updates from within the program on Windows and macOS
 - [ ] A handbook in German
 - [ ] A file format that stays readable, with a test for every released version
 
@@ -103,6 +106,12 @@ types plus markups equals the offer to the cent.
   an offer could differ from the tender without anyone noticing.
 - **Unsigned packages.** Windows and macOS warn about programs without a paid certificate. The first releases
   come without one, and the download page says so.
+
+- **Flathub later.** It reaches more people, but refuses very young programs and packaging files written with AI,
+  and wants to be told about AI-written code. A person has to prepare and submit that. Until then
+  our own repository does the job.
+- **The key that signs the repository** has to be kept offline as well. Without it every user would have to add the
+  repository again.
 
 ## 6. Suggestions
 
