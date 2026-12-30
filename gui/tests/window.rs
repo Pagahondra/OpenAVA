@@ -451,3 +451,26 @@ fn a_logo_is_chosen_and_removed() {
     assert_eq!(w.state().store().company().unwrap().logo, None);
     std::fs::remove_file(&path).unwrap();
 }
+
+/// The file dialog asks before it replaces a file, but only for the name it knows.
+#[test]
+fn an_added_ending_replaces_nothing() {
+    let mut store = small();
+    store.save_company(&company()).unwrap();
+    let mut w = window(store);
+    let path = temporary("existing");
+    let existing = path.with_extension("pdf");
+    std::fs::write(&existing, "wichtig").unwrap();
+    choose(&mut w, Some(path));
+    press(&mut w, "Angebot …");
+    press(&mut w, "PDF speichern …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Datei konnte nicht gespeichert werden:")));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"wichtig");
+
+    // With its full name the person has already agreed to replacing it.
+    choose(&mut w, Some(existing.clone()));
+    press(&mut w, "Angebot …");
+    press(&mut w, "PDF speichern …");
+    assert!(std::fs::read(&existing).unwrap().starts_with(b"%PDF-"));
+    std::fs::remove_file(&existing).unwrap();
+}

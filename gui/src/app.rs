@@ -380,9 +380,8 @@ impl App {
         self.waiting = None;
         let Some(path) = path else { return };
         if saves {
-            let path = files::with_pdf_ending(path);
-            match std::fs::write(&path, std::mem::take(&mut self.pdf)) {
-                Ok(()) => self.saved = Some(path.display().to_string()),
+            match files::save_pdf(path, &std::mem::take(&mut self.pdf)) {
+                Ok(path) => self.saved = Some(path.display().to_string()),
                 Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
             }
         } else if let Some(dialog) = &mut self.dialog {
