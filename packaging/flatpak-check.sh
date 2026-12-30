@@ -17,6 +17,11 @@ trap 'kill %1' EXIT
 sleep 1
 sed "s|^Url=.*|Url=$here/repo/|" "$site/openava.flatpakref" > "$WORK/openava.flatpakref"
 
+# The single file of the release. It names the real site, which may not have this version yet.
+flatpak install --user -y --noninteractive "$DIST/openava-$VERSION-linux-$(uname -m).flatpak"
+flatpak run "$APP_ID" --version
+flatpak uninstall --user -y --noninteractive "$APP_ID"
+
 flatpak install --user -y --noninteractive "$WORK/openava.flatpakref"
 installed() { flatpak info --user --show-commit "$APP_ID"; }
 first=$(installed)
