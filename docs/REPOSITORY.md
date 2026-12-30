@@ -53,6 +53,31 @@ have the maintainer look at the pictures, and replace their hashes (`git hash-ob
 data from the history and ask GitHub support to clear its caches. Treat the data as
 disclosed and inform the client.
 
+## Releases
+
+A release ships when a milestone of the [roadmap](../ROADMAP.md) is done, not on a date. GitHub builds all files;
+nothing is uploaded from a computer of ours.
+
+1. Raise the version in `Cargo.toml` in a pull request, together with pictures of the README that have become old.
+2. Start the workflow *Release* by hand on `main`. It builds, installs and starts every package without
+   publishing anything; the pictures of the windows are among its files.
+3. Tag the merge commit: `git tag v0.1.0 && git push origin v0.1.0`. The tag has to match `Cargo.toml`. The workflow
+   then publishes the release with checksums and a list of the merged pull requests. A tag with a suffix, such as
+   `v0.2.0-rc.1`, becomes a pre-release.
+
+| System | Files | Built by |
+|---|---|---|
+| Windows | `.msi`, portable `.zip` | `packaging/windows.sh` |
+| macOS | `.dmg` for Apple and Intel processors | `packaging/macos.sh` |
+| Linux, x86_64 and aarch64 | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | `packaging/linux.sh` |
+| Arch Linux | `.pkg.tar.zst` | `packaging/arch.sh` |
+
+- Desktop entry, metadata and the installer's definition are written by these scripts, and `gui/icon.rs` draws all icons
+  from `docs/images/icon.svg`, so there is nothing to keep in step by hand.
+- Every package carries our licences and those of all crates and fonts (`packaging/licences.sh`).
+- Tools are downloaded in fixed versions and checked against their checksums.
+- The Windows and macOS files are not signed with a bought certificate, so both systems warn before the first start.
+
 ## Settings on GitHub
 
 - The rules for `main` are kept in `.github/rulesets/main.json`: pull requests only,

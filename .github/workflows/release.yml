@@ -1,0 +1,178 @@
+# Builds the packages for every system. A version tag (v0.1.0) publishes them as a release. Started by hand, or by a
+# pull request that changes the packaging, they stay with the run as artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/release.yml", "gui/build.rs", "gui/icon.rs", "gui/examples/icons.rs"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    # The oldest Ubuntu there is: a program runs on the glibc it was built with and later ones.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      # ci.yml tests pull requests as well, but not on ARM.
+      - name: Tests
+        if: github.event_name != 'pull_request' || matrix.arch == 'aarch64'
+        run: cargo test --workspace --locked
+      - name: Tools
+        run: >
+          sudo apt-get update -qq &&
+          sudo apt-get install -y -qq --no-install-recommends desktop-file-utils appstream zsync
+      - run: packaging/linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openava-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  arch:
+    name: Arch Linux
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: openava-linux-*
+          merge-multiple: true
+          path: built
+      # The package only holds finished files, so one runner makes it for both processors.
+      - run: |
+          mkdir -m 777 dist target
+          docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash -c '
+            set -e
+            useradd builder
+            for archive in built/*.tar.gz; do su builder -c "packaging/arch.sh $archive"; done'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openava-arch
+          path: dist/*
+          if-no-files-found: error
+
+  # Every package goes into a system that has never seen it before, and has to open its window there.
+  linux-check:
+    name: ${{ matrix.package }} on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: [linux, arch]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", arch: x86_64, package: deb }
+          - { image: "debian:stable", arch: aarch64, package: deb }
+          - { image: "fedora:latest", arch: x86_64, package: rpm }
+          - { image: "archlinux:latest", arch: x86_64, package: pkg.tar.zst }
+          - { image: "debian:stable", arch: x86_64, package: AppImage }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: openava-*
+          merge-multiple: true
+          path: dist
+      - run: >
+          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }}
+          packaging/linux-check.sh dist/*-linux-${{ matrix.arch }}.${{ matrix.package }} window.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-${{ matrix.package }}-${{ matrix.arch }}
+          path: window.png
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable
+      - name: Tests
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --locked
+      - run: packaging/windows.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openava-windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable && rustup default stable && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Tests
+        if: github.event_name != 'pull_request'
+        run: cargo test --workspace --locked
+      - run: packaging/macos.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openava-macos
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-macos
+          path: target/packaging/window.png
+          if-no-files-found: ignore
+
+  release:
+    name: Publish
+    if: github.ref_type == 'tag'
+    needs: [linux, arch, linux-check, windows, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: openava-*
+          merge-multiple: true
+          path: dist
+      - run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      # A tag with a suffix (v0.2.0-rc.1) is a trial and does not become the latest release.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          trial=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then trial=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "OpenAVA ${GITHUB_REF_NAME#v}" --generate-notes "${trial[@]}"
