@@ -1,0 +1,54 @@
+# The .deb and the .rpm, built by linux.sh with nfpm (https://nfpm.goreleaser.com).
+name: openava
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: misc
+priority: optional
+maintainer: Pagahondra <${HOMEPAGE}>
+homepage: ${HOMEPAGE}
+license: MIT OR Apache-2.0
+description: |-
+  ${SUMMARY}
+  Import GAEB tenders, price them and send the offer as GAEB file and PDF.
+
+# Only glibc and libgcc are linked. The libraries for the window and the graphics are loaded while the
+# program runs, so nothing would notice them missing if they were not named here.
+overrides:
+  deb:
+    depends: [libc6 (>= 2.35), libgcc-s1, libxkbcommon0]
+    recommends:
+      - libegl1
+      - libvulkan1
+      - mesa-vulkan-drivers
+      - libwayland-client0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcb1
+      - libxcursor1
+      - libxi6
+      - libxkbcommon-x11-0
+      - xdg-desktop-portal
+  rpm:
+    depends: [libxkbcommon]
+    recommends:
+      - libglvnd-egl
+      - vulkan-loader
+      - mesa-vulkan-drivers
+      - libwayland-client
+      - libwayland-egl
+      - libX11
+      - libX11-xcb
+      - libxcb
+      - libXcursor
+      - libXi
+      - libxkbcommon-x11
+      - xdg-desktop-portal
+
+contents:
+  - src: target/packaging/tree/
+    dst: /usr/
+    type: tree

@@ -120,6 +120,7 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Is a tender read completely, and are harmful or damaged files refused? | `core/tests/gaeb.rs`, invented files valid against the official schemas |
 | Are the GAEB files we write correct? | `core/tests/x84.rs` and `x83.rs`, which also reads its files again; on Linux `xmllint` checks every file against the official schemas, fetched by `scripts/gaeb-schemas.sh` |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
+| Does a package install, open its window, and leave the data alone when it goes? | workflow *Release* with `packaging/linux-check.sh`, `windows.sh` and `macos.sh` |
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
 

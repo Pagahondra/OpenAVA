@@ -149,6 +149,8 @@ texts! {
     RESTORED: "Die Sicherung ist wiederhergestellt.", "The backup has been restored.";
     RESTORED_KEPT: "Die Sicherung ist wiederhergestellt. Die Daten von vorher liegen hier:",
         "The backup has been restored. The data from before are here:";
+    NO_WINDOW: "OpenAVA kann kein Fenster öffnen. Meistens hilft ein aktueller Grafiktreiber.",
+        "OpenAVA cannot open a window. An up-to-date graphics driver usually helps.";
     CANNOT_OPEN: "Wenn die Datei nicht mehr zu retten ist: Bitte umbenennen oder verschieben und OpenAVA neu starten. \
                   Danach lässt sich unter „Daten“ eine Sicherung wiederherstellen. Automatische Sicherungen liegen \
                   daneben im Ordner „Sicherungen“.",
