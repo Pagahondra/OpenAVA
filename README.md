@@ -3,8 +3,8 @@
 Native open-source software for *Ausschreibung, Vergabe und Abrechnung* (AVA),
 written in Rust.
 
-> Status: early development. LVs can be written, priced and checked, but not yet printed
-> or exported. What comes next is in the [roadmap](ROADMAP.md).
+> Status: early development. LVs can be written, priced, checked and sent as a PDF offer. GAEB
+> import and export are still missing. What comes next is in the [roadmap](ROADMAP.md).
 
 What works so far, in a native window:
 
@@ -12,6 +12,7 @@ What works so far, in a native window:
 - exact price calculation with VAT, sums per Titel
 - a catalogue of reusable texts with placeholders and dated prices
 - DIN 276 cost groups, and checks that lead to the position concerned
+- the offer as a PDF with letterhead, logo, sums per Titel and VAT
 
 ## Try it
 
@@ -36,3 +37,5 @@ data.
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
+
+Offers are set in Noto Sans by Google, which is built into the program under the Apache License 2.0.

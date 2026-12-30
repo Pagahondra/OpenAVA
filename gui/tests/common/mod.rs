@@ -81,6 +81,16 @@ pub fn tree(window: &Window) -> BoqTree {
     store.boq_tree(store.boqs(project.id).unwrap().remove(0).id).unwrap()
 }
 
+pub fn company() -> Company {
+    Company {
+        name: "Musterbau GmbH".into(),
+        address: "Beispielweg 1\n12345 Musterstadt".into(),
+        contact: "Telefon 01234 567890\nwww.example.com".into(),
+        footer: "Steuernummer 00/000/00000 · Musterbank".into(),
+        logo: None,
+    }
+}
+
 /// An empty LV with one title.
 pub fn small() -> Store {
     let mut store = Store::open_in_memory().unwrap();
@@ -208,6 +218,7 @@ pub fn large() -> Store {
 /// As long as the core allows, and sums in the millions.
 pub fn crowded() -> Store {
     let mut store = large();
+    store.save_company(&company()).unwrap();
     let long = |length: usize| {
         "Außenwandbekleidungen und Innenwandanstriche, ".chars().cycle().take(length).collect::<String>()
     };

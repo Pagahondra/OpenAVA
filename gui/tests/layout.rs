@@ -84,6 +84,15 @@ fn dialogs_and_menus() {
         look(&mut w, button);
         press(&mut w, "Abbrechen");
     }
+    press(&mut w, "Firma");
+    look(&mut w, "company");
+    press(&mut w, "Abbrechen");
+    press(&mut w, "Angebot …");
+    look(&mut w, "offer");
+    write(&mut w, "Einleitung", &"Sehr lange Einleitung. ".repeat(60));
+    enter(&mut w, "Gültig bis", "bald");
+    look(&mut w, "refused offer");
+    press(&mut w, "Abbrechen");
     press(&mut w, "Menü für Lagerhalle Musterstadt");
     look(&mut w, "menu");
     w.key_press(Key::Escape);
@@ -148,8 +157,16 @@ fn dialog_buttons_stay_within_the_window() {
     w.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("{Breite}"))).click();
     w.run();
     let window_rect = Rect::from_min_size(Pos2::ZERO, vec2(900.0, 520.0));
-    for button in ["Einfügen", "Abbrechen"] {
-        let rect = w.get_by_role_and_label(Role::Button, button).rect();
-        assert!(window_rect.contains_rect(rect), "{button} at {rect}");
-    }
+    let within = |w: &mut Window, buttons: &[&str]| {
+        for button in buttons {
+            let rect = w.get_by_role_and_label(Role::Button, button).rect();
+            assert!(window_rect.contains_rect(rect), "{button} at {rect}");
+        }
+        press(w, "Abbrechen");
+    };
+    within(&mut w, &["Einfügen", "Abbrechen"]);
+    press(&mut w, "Firma");
+    within(&mut w, &["Speichern", "Abbrechen"]);
+    press(&mut w, "Angebot …");
+    within(&mut w, &["PDF speichern …", "Speichern", "Abbrechen"]);
 }

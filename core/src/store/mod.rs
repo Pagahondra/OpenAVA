@@ -2,6 +2,7 @@
 
 mod boq;
 mod catalog;
+mod offer;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -11,12 +12,13 @@ use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, Value
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::din276::CostGroup;
-use crate::error::{Entity, Error, Result};
+use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::text::fold;
 
 /// Marks the file as ours: "OAVA".
 const APPLICATION_ID: i32 = 0x4F41_5641;
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("../../migrations/0001_initial.sql"), include_str!("../../migrations/0002_offers.sql")];
 
 /// How long to wait for another process before giving up.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -120,6 +122,16 @@ fn check_owner(conn: &Connection) -> Result<usize> {
         Ok(version) if version <= MIGRATIONS.len() => Ok(version),
         _ => Err(Error::NewerSchema),
     }
+}
+
+fn today(conn: &Connection) -> Result<String> {
+    Ok(conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?)
+}
+
+/// SQLite turns 30 February into 2 March, so only an unchanged date is a real one.
+fn real_date(conn: &Connection, field: Field, date: &str) -> Result<String> {
+    let real: Option<String> = conn.query_row("SELECT date(?1)", [date], |row| row.get(0))?;
+    real.filter(|real| real == date).ok_or(Error::Invalid(field, Problem::NotADate))
 }
 
 /// Turns "no row" into an error that says what is missing.

@@ -1,5 +1,8 @@
 //! The window: what is open and selected, and how the inputs reach the core.
 
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
 use eframe::egui::{self, Align, Button, CentralPanel, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Ui};
 use openava_core::check::Finding;
 use openava_core::din276::CostGroup;
@@ -13,6 +16,7 @@ use crate::boq_view::{self, BoqView};
 use crate::catalog_view::{self, CatalogView};
 use crate::dialogs::{Answer, Dialog, OpenDialog};
 use crate::fields::{Drafts, EntryField, Field, ItemField};
+use crate::files::{self, Chooser, Request};
 use crate::widgets::{self, PADDING};
 use crate::{texts, theme};
 
@@ -49,6 +53,8 @@ pub enum Action {
     SetEntryCostGroup(CatalogEntryId, Option<CostGroup>),
     Search,
     Ask(Box<Dialog>),
+    Company,
+    Offer(BoqId),
 }
 
 impl Action {
@@ -83,6 +89,15 @@ pub struct App {
     dialog: Option<OpenDialog>,
     /// The last thing that went wrong.
     notice: Option<String>,
+    /// Where the last PDF went.
+    saved: Option<String>,
+    chooser: Chooser,
+    /// A file dialog to be opened.
+    request: Option<Request>,
+    /// An open file dialog and what it is for.
+    waiting: Option<(Receiver<Option<PathBuf>>, Request)>,
+    /// To be written once it is known where.
+    pdf: Vec<u8>,
     data_version: i64,
     last_look: f64,
 }
@@ -102,6 +117,11 @@ impl App {
             drafts: Drafts::default(),
             dialog: None,
             notice: None,
+            saved: None,
+            chooser: Box::new(files::system_dialog),
+            request: None,
+            waiting: None,
+            pdf: Vec::new(),
             data_version: 0,
             last_look: 0.0,
         };
@@ -290,6 +310,15 @@ impl App {
             Action::SelectEntry(id) => self.catalog_view.select(id),
             Action::SetEntryCostGroup(id, group) => self.change_entry(id, |entry| entry.cost_group = group)?,
             Action::Search => {}
+            Action::Company => {
+                self.dialog = Some(OpenDialog::new(Dialog::company(&self.store, None)?, &self.store)?);
+                return Ok(());
+            }
+            Action::Offer(boq) => {
+                self.saved = None;
+                self.dialog = Some(OpenDialog::new(Dialog::offer(&self.store, boq, self.lang)?, &self.store)?);
+                return Ok(());
+            }
             Action::Ask(dialog) => {
                 self.dialog = Some(OpenDialog::new(*dialog, &self.store)?);
                 return Ok(());
@@ -309,22 +338,63 @@ impl App {
         match dialog.show(ui.ctx(), &self.store, self.lang) {
             Answer::Open => {}
             Answer::Cancel => self.dialog = None,
-            Answer::Confirm => match dialog.confirm(&mut self.store, self.lang) {
+            Answer::ChooseLogo => self.request = Some(Request::OpenPicture),
+            answer => match dialog.confirm(&mut self.store, self.lang, answer == Answer::Confirm) {
                 Err(error) => dialog.error = Some(error.message(self.lang)),
                 Ok(done) => {
                     self.dialog = None;
                     self.notice = None;
+                    if let Some((name, pdf)) = done.pdf {
+                        self.request = Some(Request::SavePdf(name));
+                        self.pdf = pdf;
+                    }
                     if let Some(id) = done.entry {
                         self.catalog_view.select(id);
                     }
                     let result = self.read_all(done.boq.or_else(|| self.open_id()));
                     self.report(result);
+                    if let Some(next) = done.next {
+                        let next = OpenDialog::new(next, &self.store);
+                        self.dialog = self.report(next);
+                    }
                     if let Some(id) = done.item {
                         self.boq_view.reveal(Selection::Item(id));
                     }
                 }
             },
         }
+    }
+
+    /// Opens the file dialog that was asked for, and does the work once a file is chosen.
+    fn choose_file(&mut self, window: &eframe::Frame) {
+        if let Some(request) = self.request.take() {
+            self.waiting = Some(((self.chooser)(&request, self.lang, window), request));
+        }
+        let Some((receiver, request)) = &self.waiting else { return };
+        let path = match receiver.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+            Ok(path) => path,
+        };
+        let saves = matches!(request, Request::SavePdf(_));
+        self.waiting = None;
+        let Some(path) = path else { return };
+        if saves {
+            match files::save_pdf(path, &std::mem::take(&mut self.pdf)) {
+                Ok(path) => self.saved = Some(path.display().to_string()),
+                Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
+            }
+        } else if let Some(dialog) = &mut self.dialog {
+            match files::read_picture(&path) {
+                Ok(picture) => dialog.set_logo(picture),
+                Err(error) => dialog.error = Some(format!("{} {error}", texts::NOT_READ.get(self.lang))),
+            }
+        }
+    }
+
+    /// Replaces the file dialog of the system, so that tests need no person to answer it.
+    pub fn set_chooser(&mut self, chooser: Chooser) {
+        self.chooser = chooser;
     }
 
     fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -347,24 +417,34 @@ impl App {
                 if ui.button(text.get(lang)).on_hover_text(texts::THEME_SWITCH.get(lang)).clicked() {
                     ui.ctx().set_theme(if dark { egui::Theme::Light } else { egui::Theme::Dark });
                 }
+                if ui.button(texts::COMPANY.get(lang)).on_hover_text(texts::COMPANY_HINT.get(lang)).clicked() {
+                    actions.push(Action::Company);
+                }
             });
         });
     }
 
     fn notice_bar(&mut self, ui: &mut Ui) {
-        let Some(notice) = &self.notice else { return };
         let palette = theme::palette(ui);
-        let frame = Frame::new().fill(palette.error_tint).inner_margin(Margin::symmetric(12, 6));
+        let (text, color, tint) = match (&self.notice, &self.saved) {
+            (Some(notice), _) => (notice.clone(), palette.error, palette.error_tint),
+            (None, Some(path)) => {
+                (format!("{} {path}", texts::SAVED.get(self.lang)), palette.accent, palette.accent_tint)
+            }
+            (None, None) => return,
+        };
+        let frame = Frame::new().fill(tint).inner_margin(Margin::symmetric(12, 6));
         let mut dismissed = false;
         Panel::top("notice").frame(frame).show(ui, |ui| {
             egui::Sides::new().shrink_left().wrap().show(
                 ui,
-                |ui| ui.label(RichText::new(notice).color(palette.error)),
+                |ui| ui.label(RichText::new(text).color(color)),
                 |ui| dismissed = ui.button(texts::DISMISS.get(self.lang)).clicked(),
             );
         });
         if dismissed {
             self.notice = None;
+            self.saved = None;
         }
     }
 
@@ -442,14 +522,15 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, window: &mut eframe::Frame) {
         let now = ui.input(|i| i.time);
         if now - self.last_look >= LOOK_EVERY {
             self.last_look = now;
             let result = self.look_for_changes();
             self.report(result);
         }
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(LOOK_EVERY));
+        let pause = if self.waiting.is_some() { 0.1 } else { LOOK_EVERY };
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(pause));
 
         let mut actions = Vec::new();
         self.shortcuts(ui, &mut actions);
@@ -490,6 +571,7 @@ impl eframe::App for App {
         }
 
         self.show_dialog(ui);
+        self.choose_file(window);
         self.carry_out(actions);
         let typing = ui.memory(|m| m.focused());
         self.store_drafts(typing);

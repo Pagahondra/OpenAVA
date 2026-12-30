@@ -6,7 +6,7 @@ use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, Value
 use rusqlite::{Connection, Row, params};
 
 use super::boq::{insert_item, item};
-use super::{Store, affected, found};
+use super::{Store, affected, found, real_date, today};
 use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::model::{
     BoqId, CatalogEntry, CatalogEntryId, CatalogPrice, CatalogPriceId, CatalogText, Item, ItemId, NewCatalogPrice,
@@ -195,12 +195,8 @@ fn insert_entry(conn: &Connection, new: &CatalogText, price: Option<&NewCatalogP
 fn insert_price(conn: &Connection, id: CatalogEntryId, new: &NewCatalogPrice) -> Result<CatalogPrice> {
     let note = text::note(Field::Note, &new.note)?;
     let valid_from = match &new.valid_from {
-        None => conn.query_row("SELECT date('now', 'localtime')", [], |row| row.get(0))?,
-        Some(date) => {
-            // SQLite turns 30 February into 2 March, so only an unchanged date is a real one.
-            let real: Option<String> = conn.query_row("SELECT date(?1)", [date], |row| row.get(0))?;
-            real.filter(|real| real == date).ok_or(Error::Invalid(Field::Date, Problem::NotADate))?
-        }
+        None => today(conn)?,
+        Some(date) => real_date(conn, Field::Date, date)?,
     };
     conn.execute(
         "INSERT INTO catalog_prices (entry_id, unit_price_milli, valid_from, source, note) VALUES (?1, ?2, ?3, ?4, ?5)",

@@ -113,6 +113,35 @@ texts! {
     PRICE: "Einheitspreis €", "Unit price €";
     DELETE_PRICE: "Preis löschen", "Delete price";
 
+    // Offer and company
+    COMPANY: "Firma", "Company";
+    COMPANY_TITLE: "Eigene Firma", "Your company";
+    COMPANY_HINT: "Diese Angaben stehen auf jedem Angebot.", "This appears on every offer.";
+    COMPANY_NAME: "Firmenname", "Company name";
+    ADDRESS: "Anschrift", "Address";
+    CONTACT: "Kontakt (Telefon, E-Mail, Internet)", "Contact (telephone, e-mail, website)";
+    FOOTER: "Fußzeile (Steuernummer, Bank, Geschäftsführung)", "Footer (tax number, bank, management)";
+    LOGO: "Logo", "Logo";
+    LOGO_THERE: "ist hinterlegt", "is stored";
+    LOGO_NONE: "keines", "none";
+    CHOOSE_PICTURE: "Bild auswählen …", "Choose picture …";
+    REMOVE: "Entfernen", "Remove";
+    PICTURE: "Bild", "Picture";
+    OFFER: "Angebot …", "Offer …";
+    OFFER_NUMBER: "Angebotsnummer", "Offer number";
+    DATE: "Datum", "Date";
+    VALID_UNTIL: "Gültig bis", "Valid until";
+    CLIENT: "Empfänger, wie auf dem Umschlag", "Client, as on the envelope";
+    INTRO: "Einleitung", "Opening text";
+    CLOSING: "Schlusstext", "Closing text";
+    WITH_LONG_TEXTS: "Langtexte drucken", "Print the long texts";
+    FAULTS: "Vor dem Versenden noch zu klären:", "To be settled before sending:";
+    MORE_FAULTS: "weitere, siehe Prüfung", "more, see the check";
+    SAVE_PDF: "PDF speichern …", "Save PDF …";
+    SAVED: "Gespeichert:", "Saved:";
+    NOT_SAVED: "Die Datei konnte nicht gespeichert werden:", "The file could not be saved:";
+    NOT_READ: "Die Datei konnte nicht gelesen werden:", "The file could not be read:";
+
     // Dialogs
     NAME: "Name", "Name";
     NAME_HINT: "höchstens 20 Zeichen, z. B. LV 01", "at most 20 characters, e.g. LV 01";

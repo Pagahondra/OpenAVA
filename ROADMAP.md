@@ -10,8 +10,8 @@ when it is merged to `main` with its tests.
 ## 1. Where it stands
 
 Projects, LVs with Lose, Titel and positions, exact prices with VAT, a catalogue of texts with dated
-prices, DIN 276 cost groups and checks work, in a native window in German and English. Nothing can be
-printed or exchanged yet, and there are no packages to install.
+prices, DIN 276 cost groups, checks and the offer as a PDF work, in a native window in German and
+English. Nothing can be exchanged through GAEB yet, and there are no packages to install.
 
 ## 2. How the order was chosen
 
@@ -32,7 +32,7 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] Storage, numbering, prices, checks and DIN 276 cost groups
 - [x] Catalogue with placeholders and dated prices
 - [x] Desktop window: projects, LV table, position editor, catalogue
-- [ ] **PDF offer**: letterhead, client, offer number and date, validity, opening and closing text, sums
+- [x] **PDF offer**: letterhead, client, offer number and date, validity, opening and closing text, sums
       per Titel, VAT, page numbers
 - [ ] **GAEB import** of a tender (X83, versions 3.2 and 3.3). What OpenAVA cannot represent is named, never
       dropped silently

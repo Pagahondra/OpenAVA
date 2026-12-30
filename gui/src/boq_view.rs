@@ -144,6 +144,9 @@ fn header(ui: &mut Ui, project: &str, open: &OpenBoq, scene: &mut Scene<'_>) {
             if ui.button(texts::EDIT_BOQ.get(scene.lang)).clicked() {
                 scene.actions.push(Action::ask(Dialog::edit_boq(boq, scene.lang)));
             }
+            if widgets::primary(ui, texts::OFFER.get(scene.lang)).clicked() {
+                scene.actions.push(Action::Offer(boq.id));
+            }
         },
     );
 }

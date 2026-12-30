@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use openava_core::i18n::Lang;
 use openava_core::model::*;
+use openava_core::pdf::offer_pdf;
 use openava_core::*;
 
 const LANGS: [Lang; 2] = [Lang::De, Lang::En];
@@ -81,6 +82,7 @@ fn filled(store: &mut Store) -> Ids {
 
 /// Everything that is stored can be read, checked, shown and written to XML.
 fn assert_sound(store: &Store) {
+    let can_offer = !store.company().unwrap().name.is_empty();
     let xml_safe =
         |text: &str| text.chars().all(|c| c == '\n' || !c.is_control() && c != '\u{FFFE}' && c != '\u{FFFF}');
     for project in store.projects().unwrap() {
@@ -93,6 +95,9 @@ fn assert_sound(store: &Store) {
                 assert!(xml_safe(&item.short_text) && xml_safe(&item.long_text) && xml_safe(&item.unit));
                 assert!(!item.short_text.contains('\n'));
                 assert_eq!(item.total().is_some(), item.unit_price.is_some());
+            }
+            if can_offer {
+                offer_pdf(store, boq.id, Lang::De).unwrap();
             }
             for finding in store.check_boq(boq.id).unwrap() {
                 assert!(LANGS.iter().all(|&lang| !finding.message(lang).is_empty()));
@@ -160,6 +165,28 @@ fn hostile_texts_in_every_function() {
         let values = HashMap::from([("Dicke".to_owned(), text.clone()), (text.clone(), text.clone())]);
         quiet(s.insert_from_catalog(ids.section, ids.entry, Quantity::ZERO, &values));
 
+        let company = |name: &str, block: &str| Company {
+            name: name.into(),
+            address: block.into(),
+            contact: block.into(),
+            footer: block.into(),
+            logo: None,
+        };
+        quiet(s.save_company(&company(t, "")));
+        quiet(s.save_company(&company("Musterbau", t)));
+        quiet(s.save_company(&Company { logo: Some(t.into()), ..company("Musterbau", "") }));
+        let offer = s.offer(ids.boq, Lang::De).unwrap();
+        for hostile in [
+            Offer { number: text.clone(), ..offer.clone() },
+            Offer { date: text.clone(), ..offer.clone() },
+            Offer { valid_until: Some(text.clone()), ..offer.clone() },
+            Offer { client: text.clone(), ..offer.clone() },
+            Offer { intro: text.clone(), closing: text.clone(), ..offer },
+        ] {
+            quiet(s.save_offer(ids.boq, &hostile));
+            s.offer(ids.boq, Lang::En).unwrap();
+        }
+
         din276::search(t);
         placeholder::names(t);
         placeholder::fill(t, &values);
@@ -191,6 +218,8 @@ fn hostile_numbers_and_ids() {
         quiet(store.project(ProjectId(a)));
         quiet(store.boqs(ProjectId(a)));
         quiet(store.boq_tree(BoqId(a)));
+        quiet(store.offer(BoqId(a), Lang::De));
+        quiet(offer_pdf(&store, BoqId(a), Lang::De));
         quiet(store.item(ItemId(a)));
         quiet(store.catalog_entry(CatalogEntryId(a)));
         quiet(store.add_section(ids.boq, Some(SectionId(a)), SectionKind::Lot, None, "x"));

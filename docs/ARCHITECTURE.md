@@ -60,6 +60,18 @@ stable and the C dependency is gone.
   size and language. New views and dialogs are added there.
 - `gui/tests/pictures.rs` renders the window to pictures, for looking at a change.
 
+### The PDF offer
+
+- `core/src/pdf/offer.rs` decides what is said, `sheet.rs` places it on pages, `write.rs` turns the
+  finished pages into a file. The places are plain data, so tests can look at them without reading a PDF.
+- Every word is shaped once; what was measured is what gets drawn.
+- The file is PDF/A-2b, made for keeping, and contains its fonts. The same data always gives the same
+  file, because its date is that of the offer.
+- The font comes from the crate `ttf-noto-sans`. Characters it lacks are printed as `?`; the diameter sign
+  `⌀` becomes `Ø`.
+- Company and offer data live in the tables `company` and `offers`. A new offer suggests number, texts and
+  client from earlier ones.
+
 ### Tests
 
 The kinds of tests follow BIMCraft, as far as they apply here.
@@ -71,6 +83,9 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Does anything panic or store nonsense, whatever is put in? | `core/tests/hostile.rs` |
 | Does it stay quick with thousands of positions? | `speed.rs` in `core/tests/` and `gui/tests/` |
 | Can a person work with the window? | `gui/tests/window.rs` |
+| Does the PDF say everything, in the right place? | `core/tests/offer.rs`, read back with `pdftotext`; `core/src/pdf/tests.rs` |
+| Is the PDF valid? | CI: `qpdf` for the structure, veraPDF for PDF/A-2b |
+| Can an older file still be opened? | `core/tests/files.rs` |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
@@ -137,7 +152,6 @@ Each feature adds its own migration:
 
 - change sets (0.2): `change_sets`, `proposed_changes`, `change_log`; `version` and `origin`
   on `sections` and `items`
-- PDF offer (0.1): own company, client and offer data
 - GAEB import (0.1): the original X83 of imported LVs with its IDs, because the X84 must refer
   to them; a lock on their structure, texts and quantities; different digits per level
 

@@ -9,6 +9,7 @@ mod location;
 pub mod model;
 mod number;
 mod numbering;
+pub mod pdf;
 pub mod placeholder;
 mod store;
 mod text;

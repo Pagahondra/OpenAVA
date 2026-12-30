@@ -5,6 +5,9 @@ use crate::error::{Error, Field, Problem, Result};
 /// Generous, but keeps a runaway paste or tool call out of the database.
 const MAX_LONG_TEXT: usize = 100_000;
 const MAX_LINE: usize = 1_000;
+/// An address and the like has to fit beside other things on the first page.
+const MAX_BLOCK: usize = 500;
+const MAX_BLOCK_LINES: usize = 10;
 
 /// XML 1.0 has no way to express these characters.
 fn allowed(c: char) -> bool {
@@ -42,14 +45,27 @@ pub fn unit(text: &str) -> Result<String> {
     line(Field::Unit, text, 4)
 }
 
-/// Several lines: keeps line breaks, drops other control characters and trailing blanks.
 pub fn long_text(text: &str) -> Result<String> {
+    lines(Field::LongText, text, MAX_LONG_TEXT)
+}
+
+/// A few lines, such as an address.
+pub fn block(field: Field, text: &str) -> Result<String> {
+    let clean = lines(field, text, MAX_BLOCK)?;
+    if clean.lines().count() > MAX_BLOCK_LINES {
+        return Err(Error::Invalid(field, Problem::TooManyLines(MAX_BLOCK_LINES)));
+    }
+    Ok(clean)
+}
+
+/// Several lines: keeps line breaks, drops other control characters and trailing blanks.
+pub fn lines(field: Field, text: &str, max: usize) -> Result<String> {
     let text = text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}'], "\n").replace('\t', " ");
     let clean: String = text.chars().filter(|&c| c == '\n' || allowed(c)).collect();
     let clean = clean.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
     let clean = clean.trim_matches('\n').to_owned();
-    if clean.chars().count() > MAX_LONG_TEXT {
-        return Err(Error::Invalid(Field::LongText, Problem::TooLong(MAX_LONG_TEXT)));
+    if clean.chars().count() > max {
+        return Err(Error::Invalid(field, Problem::TooLong(max)));
     }
     Ok(clean)
 }

@@ -27,6 +27,9 @@ pub enum Error {
     LotNotOnTopLevel,
     LotsAndTitlesMixed,
     TooDeep,
+    /// An offer needs a sender.
+    CompanyMissing,
+    Pdf(String),
     /// Quantity × unit price exceeds what GAEB can represent.
     TotalTooLarge,
 }
@@ -58,18 +61,31 @@ pub enum Field {
     Date,
     Note,
     Layout,
+    Address,
+    Contact,
+    Footer,
+    Logo,
+    OfferNumber,
+    ValidUntil,
+    Client,
+    Intro,
+    Closing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem {
     Empty,
     TooLong(usize),
+    TooManyLines(usize),
     /// Only digits, A–Z, a–z and `_`, and not just zeros or underscores.
     BadNumber,
     NotANumber,
     TooManyDecimals(u32),
     OutOfRange,
     NotADate,
+    /// Not a PNG or JPEG, or a very large one.
+    NotAPicture,
+    BeforeOfferDate,
     Unknown,
 }
 
@@ -104,6 +120,15 @@ impl Field {
             Self::Date => Text::new("Datum", "date"),
             Self::Note => Text::new("Notiz", "note"),
             Self::Layout => Text::new("Aufbau der Ordnungszahl", "layout of the OZ"),
+            Self::Address => Text::new("Anschrift", "address"),
+            Self::Contact => Text::new("Kontakt", "contact"),
+            Self::Footer => Text::new("Fußzeile", "footer"),
+            Self::Logo => Text::new("Logo", "logo"),
+            Self::OfferNumber => Text::new("Angebotsnummer", "offer number"),
+            Self::ValidUntil => Text::new("Gültig bis", "valid until"),
+            Self::Client => Text::new("Empfänger", "client"),
+            Self::Intro => Text::new("Einleitung", "opening text"),
+            Self::Closing => Text::new("Schlusstext", "closing text"),
         }
     }
 }
@@ -115,6 +140,12 @@ impl Problem {
                 return match lang {
                     Lang::De => format!("höchstens {max} Zeichen erlaubt"),
                     Lang::En => format!("at most {max} characters allowed"),
+                };
+            }
+            Self::TooManyLines(max) => {
+                return match lang {
+                    Lang::De => format!("höchstens {max} Zeilen erlaubt"),
+                    Lang::En => format!("at most {max} lines allowed"),
                 };
             }
             Self::TooManyDecimals(max) => {
@@ -131,6 +162,11 @@ impl Problem {
             Self::NotANumber => Text::new("ist keine gültige Zahl", "is not a valid number"),
             Self::OutOfRange => Text::new("liegt außerhalb des erlaubten Bereichs", "is out of range"),
             Self::NotADate => Text::new("ist kein gültiges Datum", "is not a valid date (YYYY-MM-DD)"),
+            Self::NotAPicture => Text::new(
+                "ist kein lesbares PNG- oder JPEG-Bild bis 5 MB und 4000 × 4000 Punkte",
+                "is not a readable PNG or JPEG picture of at most 5 MB and 4000 × 4000 pixels",
+            ),
+            Self::BeforeOfferDate => Text::new("liegt vor dem Angebotsdatum", "is before the date of the offer"),
             Self::Unknown => Text::new("ist nicht bekannt", "is unknown"),
         };
         text.get(lang).to_owned()
@@ -144,6 +180,12 @@ impl Error {
                 return match lang {
                     Lang::De => format!("Datenbankfehler: {e}"),
                     Lang::En => format!("database error: {e}"),
+                };
+            }
+            Self::Pdf(e) => {
+                return match lang {
+                    Lang::De => format!("Das PDF konnte nicht erstellt werden: {e}"),
+                    Lang::En => format!("the PDF could not be created: {e}"),
                 };
             }
             Self::NotFound(entity) => {
@@ -194,6 +236,10 @@ impl Error {
             Self::TooDeep => Text::new(
                 "Mehr Gliederungsebenen lässt der Aufbau der Ordnungszahl nicht zu",
                 "the layout of the OZ does not allow more levels",
+            ),
+            Self::CompanyMissing => Text::new(
+                "Für ein Angebot fehlen noch die eigenen Firmendaten",
+                "an offer needs the data of your own company first",
             ),
             Self::TotalTooLarge => Text::new("Der Gesamtpreis ist zu groß", "the total price is too large"),
         };
