@@ -55,6 +55,11 @@ impl Store {
         Ok(self.conn.pragma_query_value(None, "data_version", |row| row.get(0))?)
     }
 
+    /// `YYYY-MM-DD`
+    pub(crate) fn today(&self) -> Result<String> {
+        today(&self.conn)
+    }
+
     fn prepare(conn: Connection) -> Result<Self> {
         conn.busy_timeout(PATIENCE)?;
         // Look before touching anything: the file may belong to another application.

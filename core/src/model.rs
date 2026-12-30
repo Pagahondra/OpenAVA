@@ -238,6 +238,13 @@ pub struct Item {
 }
 
 impl Item {
+    /// Whether it adds to the sum of its own title. In a title that is an alternative as a whole, the
+    /// positions do so, although nothing of it is part of the LV's sum.
+    pub(crate) fn counts_in_title(&self) -> bool {
+        let instead = self.alternatives.is_some_and(|a| a.serial > 0);
+        self.kind.counts() || self.kind == ItemKind::Alternative && !instead
+    }
+
     /// Quantity × EP. [`ItemNode::total`] also knows the GP of a Zuschlagsposition. Stored items are checked to have a total that fits, see `Store`.
     pub fn total(&self) -> Option<Money> {
         self.unit_price.and_then(|price| Money::total(self.quantity, price).ok())

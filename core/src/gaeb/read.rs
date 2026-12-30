@@ -84,7 +84,19 @@ const FACTS: &[(&str, &str, &str)] = &[
     ("WarrantPcnt", "Gewährleistungsbürgschaft", " %"),
 ];
 
-pub fn tender(file: &[u8]) -> Result<Tender> {
+/// The parts of a client's file that everything else is found in.
+pub(super) struct File<'a, 'i> {
+    pub root: Node<'a, 'i>,
+    pub award: Node<'a, 'i>,
+    pub boq: Node<'a, 'i>,
+    pub body: Node<'a, 'i>,
+    pub version: String,
+    /// The character encoding had to be guessed.
+    guessed: bool,
+}
+
+/// Reads the XML of a tender and hands it to `work`.
+pub(super) fn open<T>(file: &[u8], work: impl FnOnce(File<'_, '_>) -> Result<T>) -> Result<T> {
     if file.len() > MAX_FILE {
         return Err(GaebError::TooLarge.into());
     }
@@ -110,23 +122,28 @@ pub fn tender(file: &[u8]) -> Result<Tender> {
     }
     let boq = child(award, "BoQ").ok_or(GaebError::NoBoq)?;
     let body = child(boq, "BoQBody").ok_or(GaebError::NoBoq)?;
-
-    let mut reader = Reader {
-        numbers: numbers(boq),
-        notices: Vec::new(),
-        ignored: BTreeMap::new(),
-        vat: Vec::new(),
-        items: HashSet::new(),
-        listed: Vec::new(),
-    };
     let version = child(root, "GAEBInfo").map(|info| line(info, "Version")).unwrap_or_default();
-    if !matches!(version.as_str(), "3.2" | "3.3") {
-        reader.notice(NoticeCode::Version, "", &version);
-    }
-    if guessed {
-        reader.notice(NoticeCode::Encoding, "", "");
-    }
-    reader.read(root, award, boq, body, file)
+    work(File { root, award, boq, body, version, guessed })
+}
+
+pub fn tender(file: &[u8]) -> Result<Tender> {
+    open(file, |parts| {
+        let mut reader = Reader {
+            numbers: numbers(parts.boq),
+            notices: Vec::new(),
+            ignored: BTreeMap::new(),
+            vat: Vec::new(),
+            items: HashSet::new(),
+            listed: Vec::new(),
+        };
+        if !matches!(parts.version.as_str(), "3.2" | "3.3") {
+            reader.notice(NoticeCode::Version, "", &parts.version);
+        }
+        if parts.guessed {
+            reader.notice(NoticeCode::Encoding, "", "");
+        }
+        reader.read(&parts, file)
+    })
 }
 
 /// The predecessors are plain text: 80 columns per line, or keywords in brackets.
@@ -164,8 +181,8 @@ struct Reader<'a> {
 }
 
 /// Where in the LV the reader is.
-#[derive(Clone, Copy)]
-struct Place<'a> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Place<'a> {
     /// The OZ of everything above, with a dot at the end.
     prefix: &'a str,
     /// Lots are only on the first level.
@@ -175,14 +192,8 @@ struct Place<'a> {
 }
 
 impl Reader<'_> {
-    fn read(
-        mut self,
-        root: Node<'_, '_>,
-        award: Node<'_, '_>,
-        boq: Node<'_, '_>,
-        body: Node<'_, '_>,
-        file: &[u8],
-    ) -> Result<Tender> {
+    fn read(mut self, parts: &File<'_, '_>, file: &[u8]) -> Result<Tender> {
+        let &File { root, award, boq, body, .. } = parts;
         let project = child(root, "PrjInfo");
         let award_info = child(award, "AwardInfo");
         for place in [project, award_info].into_iter().flatten() {
@@ -326,7 +337,8 @@ impl Reader<'_> {
                     let title = format!("Ausführungsbeschreibung {} {}", line(child, "PerfNo"), line(child, "PerfLbl"));
                     let mut parts = Vec::new();
                     for description in children(child, "Description") {
-                        let (short, long, _) = self.description(description, place.prefix)?;
+                        let (short, long, gaps) = self.description(description, place.prefix)?;
+                        self.no_gaps(&gaps, place);
                         parts.push(if long.is_empty() { short } else { long });
                     }
                     entries.push(note(title, &parts.join("\n\n"))?);
@@ -351,7 +363,7 @@ impl Reader<'_> {
             return note(format!("{oz} {title}: entfällt"), "");
         }
         self.unexpected(node, KNOWN_IN_SECTION, &oz);
-        let instead = line(node, "ALNBSerNo").parse::<u8>().is_ok_and(|serial| serial > 0);
+        let instead = is_alternative_area(node);
         if instead {
             self.notice(NoticeCode::AreaAlternative, &oz, "");
         }
@@ -363,8 +375,16 @@ impl Reader<'_> {
     }
 
     fn remark(&mut self, node: Node<'_, '_>, place: Place<'_>) -> Result<TenderEntry> {
-        let (short, long, _) = self.described(node, place.prefix.trim_end_matches('.'))?;
+        let (short, long, gaps) = self.described(node, place.prefix.trim_end_matches('.'))?;
+        self.no_gaps(&gaps, place);
         note(short, &long)
+    }
+
+    /// Only positions have fields for what the bidder adds to the text.
+    fn no_gaps(&mut self, gaps: &[BidderText], place: Place<'_>) {
+        if !gaps.is_empty() {
+            self.ignore("TextComplement", place.prefix.trim_end_matches('.'));
+        }
     }
 
     fn item(&mut self, node: Node<'_, '_>, place: Place<'_>, used: &mut HashSet<String>) -> Result<TenderEntry> {
@@ -583,20 +603,26 @@ impl Reader<'_> {
     }
 }
 
+/// Whether the client could choose this area in place of another one.
+pub(super) fn is_alternative_area(node: Node<'_, '_>) -> bool {
+    line(node, "ALNBSerNo").parse::<u8>().is_ok_and(|serial| serial > 0)
+}
+
 fn quantity(written: &str, oz: &str) -> Result<Quantity> {
     let quantity = Quantity::parse(written.strip_prefix('+').unwrap_or(written));
     quantity.map_err(|_| GaebError::Quantity { oz: oz.to_owned(), text: written.to_owned() }.into())
 }
 
 /// Whether a position counts, and what it is an alternative to.
-fn kind(node: Node<'_, '_>, place: Place<'_>) -> (ItemKind, Option<Alternatives>) {
+pub(super) fn kind(node: Node<'_, '_>, place: Place<'_>) -> (ItemKind, Option<Alternatives>) {
     let alternatives = match (line(node, "ALNGroupNo").parse(), line(node, "ALNSerNo").parse()) {
         (Ok(group), Ok(serial)) if group <= 999 && serial <= 9 => Some(Alternatives { group, serial }),
         _ => None,
     };
     let kind = match line(node, "Provis").as_str() {
-        _ if place.alternative || alternatives.is_some_and(|a| a.serial > 0) => ItemKind::Alternative,
+        _ if alternatives.is_some_and(|a| a.serial > 0) => ItemKind::Alternative,
         "WithoutTotal" => ItemKind::Optional,
+        _ if place.alternative => ItemKind::Alternative,
         "WithTotal" => ItemKind::OptionalCounted,
         _ => ItemKind::Normal,
     };
@@ -609,7 +635,7 @@ fn note(title: String, text: &str) -> Result<TenderEntry> {
 }
 
 /// The number of a title or position within its level, such as `0010` or `0010.A`.
-fn number(node: Node<'_, '_>, prefix: &str) -> Result<String> {
+pub(super) fn number(node: Node<'_, '_>, prefix: &str) -> Result<String> {
     let part = node.attribute("RNoPart").unwrap_or_default().trim();
     let index = node.attribute("RNoIndex").unwrap_or_default().trim();
     let number = if index.is_empty() { part.to_owned() } else { format!("{part}.{index}") };
@@ -649,28 +675,28 @@ fn address(node: Node<'_, '_>) -> String {
     lines.filter(|line| !line.is_empty()).map(|line| cut(line, 80)).collect::<Vec<_>>().join("\n")
 }
 
-fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(super) fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     node.children().find(|n| n.has_tag_name_in(name))
 }
 
-fn children<'a, 'i>(node: Node<'a, 'i>, name: &str) -> impl Iterator<Item = Node<'a, 'i>> {
+pub(super) fn children<'a, 'i>(node: Node<'a, 'i>, name: &str) -> impl Iterator<Item = Node<'a, 'i>> {
     node.children().filter(move |n| n.has_tag_name_in(name))
 }
 
 /// The text of a simple element on one line, or nothing.
-fn line(node: Node<'_, '_>, name: &str) -> String {
+pub(super) fn line(node: Node<'_, '_>, name: &str) -> String {
     let text = child(node, name).and_then(|n| n.text()).unwrap_or_default();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn yes(node: Node<'_, '_>, name: &str) -> bool {
+pub(super) fn yes(node: Node<'_, '_>, name: &str) -> bool {
     line(node, name) == "Yes"
 }
 
-fn cut(text: &str, max: usize) -> String {
+pub(super) fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect::<String>().trim_end().to_owned()
 }
 
-fn first_of<const N: usize>(texts: [String; N]) -> String {
+pub(super) fn first_of<const N: usize>(texts: [String; N]) -> String {
     texts.into_iter().find(|text| !text.is_empty()).unwrap_or_default()
 }

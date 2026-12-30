@@ -11,7 +11,7 @@ use openava_core::din276::CostGroup;
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::{Money, Store};
-use openava_gui::Request;
+use openava_gui::{FileKind, Request};
 
 #[test]
 fn from_nothing_to_a_priced_lv() {
@@ -367,7 +367,7 @@ fn from_the_company_to_the_pdf() {
 
     write(&mut w, "Gültig bis", " ");
     press(&mut w, "PDF speichern …");
-    assert_eq!(*asked.borrow(), [Request::SavePdf("Angebot 2026-17.pdf".into())]);
+    assert_eq!(*asked.borrow(), [Request::Save(FileKind::Pdf, "Angebot 2026-17.pdf".into())]);
     let written = path.with_extension("pdf");
     assert!(std::fs::read(&written).unwrap().starts_with(b"%PDF-"));
     std::fs::remove_file(&written).unwrap();
@@ -534,6 +534,41 @@ fn a_tender_is_imported_and_priced() {
     let items = tree.items();
     assert_eq!(items[3].item.quantity, quantity("3"));
     assert_eq!(store.bidder_texts(boq).unwrap()[&items[0].item.id][0].value, "Musterschalung");
+}
+
+#[test]
+fn a_tender_is_answered_with_a_gaeb_file() {
+    let mut store = small();
+    store.save_company(&Company { address: "Musterstadt".into(), ..company() }).unwrap();
+    let mut w = window(store);
+    // An LV of one's own has nobody who would expect such a file.
+    press(&mut w, "Angebot …");
+    assert!(w.query_by_role_and_label(Role::Button, "GAEB speichern …").is_none());
+    press(&mut w, "Abbrechen");
+
+    open_tender(&mut w, "answer.x83", tender::TENDER);
+    press(&mut w, "Einlesen");
+    enter(&mut w, "EP € 02.0010", "12.500");
+    let path = temporary("answer");
+    let asked = choose(&mut w, Some(path.clone()));
+    press(&mut w, "Angebot …");
+    write(&mut w, "Angebotsnummer", "2027-4");
+    press(&mut w, "GAEB speichern …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die GAEB-Datei braucht die Anschrift")));
+    assert!(asked.borrow().is_empty());
+    press(&mut w, "Abbrechen");
+    press(&mut w, "Firma");
+    write(&mut w, "Anschrift", "Beispielweg 1\n12345 Musterstadt");
+    press(&mut w, "Speichern");
+
+    press(&mut w, "Angebot …");
+    press(&mut w, "GAEB speichern …");
+    assert_eq!(*asked.borrow(), [Request::Save(FileKind::X84, "Angebot 2027-4.X84".into())]);
+    let written = path.with_extension("X84");
+    let xml = std::fs::read_to_string(&written).unwrap();
+    std::fs::remove_file(&written).unwrap();
+    assert!(xml.contains("<UP>12500.00</UP>") && xml.contains("<AwardNo>M-2027-04</AwardNo>"));
+    w.get_by_label(&format!("Gespeichert: {}", written.display()));
 }
 
 #[test]

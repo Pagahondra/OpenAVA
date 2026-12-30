@@ -158,6 +158,8 @@ texts! {
     WITH_LONG_TEXTS: "Langtexte drucken", "Print the long texts";
     FAULTS: "Vor dem Versenden noch zu klären:", "To be settled before sending:";
     MORE_FAULTS: "weitere, siehe Prüfung", "more, see the check";
+    SAVE_GAEB: "GAEB speichern …", "Save GAEB …";
+    GAEB_OFFER: "GAEB-Angebot", "GAEB offer";
     SAVE_PDF: "PDF speichern …", "Save PDF …";
     SAVED: "Gespeichert:", "Saved:";
     NOT_SAVED: "Die Datei konnte nicht gespeichert werden:", "The file could not be saved:";

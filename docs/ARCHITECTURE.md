@@ -85,6 +85,10 @@ stable and the C dependency is gone.
   in its Titel (all, or those marked since the surcharge before), or to a list with quantities. Its base is the sum
   of the rounded GPs of positions that count, never of other surcharges. `boq_tree` works it out on every
   reading, so it cannot be out of date.
+- **The X84** (`write.rs`) walks through the stored original file and fills in prices. Numbers, IDs and layout are
+  the client's, because the client's program finds the prices by them; texts are not repeated, except what the
+  bidder has filled in. A position without a price is marked `NotOffered`, a price of 0 is a price. The sum is
+  added up along the client's structure and compared with that of the LV; if they differ, no file is written.
 - Order comes from the file (`rank`), not from the numbers, because those need not have leading zeros.
 - Files come from strangers: size, number of nodes and depth are limited, and DTDs with their entities are refused.
 
@@ -103,12 +107,12 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Is the PDF valid? | CI: `qpdf` for the structure, veraPDF for PDF/A-2b |
 | Can an older file still be opened? | `core/tests/files.rs` |
 | Is a tender read completely, and are harmful or damaged files refused? | `core/tests/gaeb.rs`, invented files valid against the official schemas |
+| Does the client get a correct GAEB file back? | `core/tests/x84.rs`; on Linux `xmllint` checks every file against the official schemas, fetched by `scripts/gaeb-schemas.sh` |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
 
-Still to come with the feature they belong to: exports checked against the official GAEB
-schema (as BIMCraft has its IFC files checked by IfcOpenShell), and the MCP server fed with hostile calls.
+Still to come with the feature it belongs to: the MCP server fed with hostile calls.
 
 ## Working with AI
 

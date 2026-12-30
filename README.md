@@ -4,7 +4,7 @@ Native open-source software for *Ausschreibung, Vergabe und Abrechnung* (AVA),
 written in Rust.
 
 > Status: early development. LVs can be written or read from a client's GAEB file, priced, checked
-> and sent as a PDF offer. GAEB export is still missing. What comes next is in the [roadmap](ROADMAP.md).
+> and sent as an offer in PDF and GAEB. There are no packages to install yet. What comes next is in the [roadmap](ROADMAP.md).
 
 What works so far, in a native window:
 
@@ -12,7 +12,8 @@ What works so far, in a native window:
 - exact price calculation with VAT, sums per Titel
 - a catalogue of reusable texts with placeholders and dated prices
 - DIN 276 cost groups, and checks that lead to the position concerned
-- tenders in GAEB DA XML (X81 to X83): texts and quantities stay locked, prices are filled in
+- tenders in GAEB DA XML (X81 to X83): texts and quantities stay locked, prices are filled in, and the
+  offer goes back as X84
 - the offer as a PDF with letterhead, logo, sums per Titel and VAT
 
 ## Try it

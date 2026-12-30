@@ -85,6 +85,9 @@ fn a_large_tender() {
     let long_text = &tree.items()[5_000].item.long_text;
     assert!(long_text.ends_with("- Position 25.0200, Menge 1,000\n- und 4800 weitere"), "{long_text}");
     timed("checking it", Duration::from_secs(3), || store.check_boq(boq).unwrap());
+    let address = "Beispielweg 1\n12345 Musterstadt".into();
+    store.save_company(&Company { name: "Musterbau".into(), address, ..Company::default() }).unwrap();
+    timed("answering it", Duration::from_secs(10), || gaeb::offer_x84(&store, boq).unwrap());
 }
 
 #[test]

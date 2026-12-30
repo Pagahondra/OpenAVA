@@ -103,6 +103,11 @@ fn all_views() {
     window.get_by_label("02.0030").click();
     window.run();
     picture(&mut window, "17-surcharge");
+    press(&mut window, "Angebot …");
+    write(&mut window, "Firmenname", "Musterbau GmbH");
+    write(&mut window, "Anschrift", "Beispielweg 1\n12345 Musterstadt");
+    press(&mut window, "Speichern");
+    picture(&mut window, "18-answer");
 
     let mut window = common::window(small());
     window.ctx.set_theme(Theme::Light);

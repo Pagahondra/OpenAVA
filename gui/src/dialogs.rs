@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Button, ComboBox, Context, Id, Key, Layout, Modal, RichText, ScrollArea, Ui};
 use openava_core::check::Severity;
-use openava_core::gaeb::Tender;
+use openava_core::gaeb::{Tender, offer_x84};
 use openava_core::i18n::{Lang, Text};
 use openava_core::model::{
     Boq, BoqId, CatalogEntry, CatalogEntryId, CatalogPrice, CatalogPriceId, CatalogText, Company, ItemId, ItemNode,
@@ -15,7 +15,8 @@ use openava_core::{
     Quantity, Result, Store, UnitPrice, format_date, format_percent, parse_date, parse_percent, placeholder,
 };
 
-use crate::{catalog_view, files, texts, theme, widgets};
+use crate::files::{self, FileKind};
+use crate::{catalog_view, texts, theme, widgets};
 
 /// Offers go to clients in Germany, whatever language the window has.
 const OFFER_LANG: Lang = Lang::De;
@@ -63,6 +64,8 @@ pub enum Dialog {
         offer: Offer,
         /// What the check says against sending it.
         faults: Vec<String>,
+        /// The client gets a GAEB file back.
+        from_tender: bool,
     },
     Import {
         tender: Box<Tender>,
@@ -196,7 +199,8 @@ impl Dialog {
         if more > 0 {
             faults.push(format!("+ {more} {}", texts::MORE_FAULTS.get(lang)));
         }
-        Ok(Self::Offer { boq, offer, faults })
+        let from_tender = store.boq(boq)?.tender.is_some();
+        Ok(Self::Offer { boq, offer, faults, from_tender })
     }
 
     pub fn import(tender: Tender, projects: Vec<(ProjectId, String)>) -> Self {
@@ -243,8 +247,10 @@ pub enum Answer {
     Open,
     Cancel,
     Confirm,
-    /// Stores an offer without making a PDF.
+    /// Stores an offer without making a file.
     Store,
+    /// Makes the X84 instead of the PDF.
+    Gaeb,
     ChooseLogo,
 }
 
@@ -254,8 +260,8 @@ pub struct Done {
     pub boq: Option<BoqId>,
     pub item: Option<ItemId>,
     pub entry: Option<CatalogEntryId>,
-    /// A finished file and its suggested name.
-    pub pdf: Option<(String, Vec<u8>)>,
+    /// A finished file with its suggested name.
+    pub file: Option<(FileKind, String, Vec<u8>)>,
     /// The next dialog.
     pub next: Option<Dialog>,
 }
@@ -346,6 +352,11 @@ impl OpenDialog {
             if ui.add_enabled(self.dialog.is_ready(), Button::new(text).fill(fill)).clicked() {
                 answer = Answer::Confirm;
             }
+            if matches!(self.dialog, Dialog::Offer { from_tender: true, .. })
+                && widgets::primary(ui, texts::SAVE_GAEB.get(lang)).clicked()
+            {
+                answer = Answer::Gaeb;
+            }
             if matches!(self.dialog, Dialog::Offer { .. }) && ui.button(texts::SAVE.get(lang)).clicked() {
                 answer = Answer::Store;
             }
@@ -418,7 +429,7 @@ impl OpenDialog {
         }
     }
 
-    pub fn confirm(&self, store: &mut Store, lang: Lang, with_pdf: bool) -> Result<Done> {
+    pub fn confirm(&self, store: &mut Store, lang: Lang, answer: Answer) -> Result<Done> {
         let mut done = Done::default();
         match &self.dialog {
             Dialog::Project { id: None, name, description } => {
@@ -474,9 +485,13 @@ impl OpenDialog {
                     ..offer.clone()
                 };
                 let offer = store.save_offer(*boq, &offer)?;
-                if with_pdf {
-                    let name = files::pdf_name(&format!("Angebot {}", offer.number));
-                    done.pdf = Some((name, offer_pdf(store, *boq, OFFER_LANG)?));
+                let kind = if answer == Answer::Gaeb { FileKind::X84 } else { FileKind::Pdf };
+                if answer != Answer::Store {
+                    let file = match kind {
+                        FileKind::Pdf => offer_pdf(store, *boq, OFFER_LANG)?,
+                        FileKind::X84 => offer_x84(store, *boq)?,
+                    };
+                    done.file = Some((kind, files::name(&format!("Angebot {}", offer.number), kind), file));
                 }
             }
             Dialog::Import { tender, project, .. } => done.boq = Some(store.import_tender(*project, tender)?.id),
