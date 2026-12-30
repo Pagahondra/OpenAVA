@@ -1,7 +1,8 @@
 # Guide for AI coding assistants
 
-OpenAVA is a native AVA application in Rust. Read [docs/PLAN.md](docs/PLAN.md)
-before changing anything; it holds the architecture and the decisions.
+OpenAVA is a native AVA application in Rust. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+before changing anything; it holds the architecture and the decisions. What comes next is in
+[ROADMAP.md](ROADMAP.md): tick off an item in the pull request that finishes it.
 
 ## Rules
 
