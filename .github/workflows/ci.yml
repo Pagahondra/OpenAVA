@@ -36,6 +36,8 @@ jobs:
           else
             scripts/check-private-data.sh commits "$HEAD"
           fi
+      - name: Test the check itself
+        run: scripts/test-private-data-check.sh
 
   linux:
     name: Linux
@@ -53,17 +55,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo run --locked -p openava-core --example demo
 
-  # macOS runners are scarce: a job can wait for one far longer than it runs. So macOS is checked on main, after the merge,
-  # and holds up no pull request.
-  other-systems:
-    name: Other systems
-    runs-on: ${{ matrix.runner }}
+  # macOS has a workflow of its own, macos.yml.
+  windows:
+    name: Windows
+    runs-on: windows-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
