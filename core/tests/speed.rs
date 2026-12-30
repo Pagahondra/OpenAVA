@@ -48,6 +48,11 @@ fn a_large_lv() {
     assert_eq!(tree.sums().net.to_de(), "30.000,00");
     timed("checking them", Duration::from_secs(3), || store.check_boq(boq).unwrap());
     timed("exporting them", Duration::from_secs(5), || gaeb::tender_x83(&store, boq).unwrap());
+    let backup = std::env::temp_dir().join(format!("openava-{}-speed.openava", std::process::id()));
+    timed("backing up", Duration::from_secs(5), || store.back_up(&backup).unwrap());
+    let read = timed("reading the backup", Duration::from_secs(5), || Store::read_backup(&backup).unwrap());
+    std::fs::remove_file(&backup).unwrap();
+    timed("restoring", Duration::from_secs(5), || store.restore(&read).unwrap());
     let id = tree.items()[0].item.id;
     timed("changing one 100 times", Duration::from_secs(3), || {
         for n in 0..100 {

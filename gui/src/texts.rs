@@ -135,6 +135,25 @@ texts! {
     DELETE_PRICE: "Preis löschen", "Delete price";
 
     // Offer and company
+    DATA: "Daten", "Data";
+    SAVE_BACKUP: "Sicherung speichern …", "Save backup …";
+    RESTORE: "Sicherung wiederherstellen …", "Restore backup …";
+    RESTORE_VERB: "Wiederherstellen", "Restore";
+    RESTORE_WARNING: "Alle Projekte, der Katalog und die Firmendaten werden durch die der Sicherung ersetzt. Die \
+                      jetzigen Daten legt OpenAVA vorher als eigene Sicherung ab.",
+        "All projects, the catalogue and the company data are replaced by those of the backup. OpenAVA first puts \
+         the present data into a backup of their own.";
+    BACKUP_CONTENTS: "Inhalt der Sicherung", "Contents of the backup";
+    BACKUP: "OpenAVA-Sicherung", "OpenAVA backup";
+    BACKED_UP: "Sicherung gespeichert:", "Backup saved:";
+    RESTORED: "Die Sicherung ist wiederhergestellt.", "The backup has been restored.";
+    RESTORED_KEPT: "Die Sicherung ist wiederhergestellt. Die Daten von vorher liegen hier:",
+        "The backup has been restored. The data from before are here:";
+    CANNOT_OPEN: "Wenn die Datei nicht mehr zu retten ist: Bitte umbenennen oder verschieben und OpenAVA neu starten. \
+                  Danach lässt sich unter „Daten“ eine Sicherung wiederherstellen. Automatische Sicherungen liegen \
+                  daneben im Ordner „Sicherungen“.",
+        "If the file cannot be saved: please rename or move it and start OpenAVA again. Then restore a backup under \
+         \"Data\". Automatic backups are beside it in the folder \"Sicherungen\".";
     COMPANY: "Firma", "Company";
     COMPANY_TITLE: "Eigene Firma", "Your company";
     COMPANY_HINT: "Diese Angaben stehen auf jedem Angebot.", "This appears on every offer.";

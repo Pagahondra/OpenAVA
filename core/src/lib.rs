@@ -19,4 +19,4 @@ pub use date::{format_date, parse_date};
 pub use error::{Entity, Error, Field, Problem, Result};
 pub use location::database_path;
 pub use number::{Money, Percent, Quantity, UnitPrice, format_percent, parse_percent};
-pub use store::Store;
+pub use store::{BACKUP_ENDING, Store};

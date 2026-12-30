@@ -8,12 +8,12 @@ use eframe::egui::{self, Align, Button, CentralPanel, Frame, Id, Key, Layout, Ma
 use openava_core::check::Finding;
 use openava_core::din276::CostGroup;
 use openava_core::gaeb;
-use openava_core::i18n::Lang;
+use openava_core::i18n::{Lang, Text};
 use openava_core::model::{
     BidderText, Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemKind, ItemPatch, NewItem, NoteId,
     Project, SectionId, SectionKind,
 };
-use openava_core::{Percent, Quantity, Result, Store, UnitPrice};
+use openava_core::{BACKUP_ENDING, Error, Percent, Quantity, Result, Store, UnitPrice};
 
 use crate::boq_view::{self, BoqView};
 use crate::catalog_view::{self, CatalogView};
@@ -64,6 +64,10 @@ pub enum Action {
     ExportTender(BoqId),
     /// Asks for a client's GAEB file.
     Import,
+    /// Saves all data in one file.
+    BackUp,
+    /// Asks for such a file.
+    Restore,
 }
 
 impl Action {
@@ -100,8 +104,8 @@ pub struct App {
     dialog: Option<OpenDialog>,
     /// The last thing that went wrong.
     notice: Option<String>,
-    /// Where the last file went.
-    saved: Option<String>,
+    /// What has worked, such as where the last file went.
+    done: Option<(Text, String)>,
     chooser: Chooser,
     /// A file dialog to be opened.
     request: Option<Request>,
@@ -128,7 +132,7 @@ impl App {
             drafts: Drafts::default(),
             dialog: None,
             notice: None,
-            saved: None,
+            done: None,
             chooser: Box::new(files::system_dialog),
             request: None,
             waiting: None,
@@ -337,17 +341,28 @@ impl App {
                 self.request = Some(Request::OpenTender);
                 return Ok(());
             }
+            Action::BackUp => {
+                self.done = None;
+                self.notice = None;
+                self.request = Some(Request::SaveBackup(format!("OpenAVA {}.{BACKUP_ENDING}", self.store.today()?)));
+                return Ok(());
+            }
+            Action::Restore => {
+                self.done = None;
+                self.request = Some(Request::OpenBackup);
+                return Ok(());
+            }
             Action::Company => {
                 self.dialog = Some(OpenDialog::new(Dialog::company(&self.store, None)?, &self.store)?);
                 return Ok(());
             }
             Action::Offer(boq) => {
-                self.saved = None;
+                self.done = None;
                 self.dialog = Some(OpenDialog::new(Dialog::offer(&self.store, boq, self.lang)?, &self.store)?);
                 return Ok(());
             }
             Action::ExportTender(boq) => {
-                self.saved = None;
+                self.done = None;
                 self.notice = None;
                 self.file = gaeb::tender_x83(&self.store, boq)?;
                 let Boq { name, title, .. } = self.store.boq(boq)?;
@@ -384,6 +399,15 @@ impl App {
                         self.request = Some(Request::Save(kind, name));
                         self.file = file;
                     }
+                    if let Some(kept) = done.restored {
+                        // The same numbers may belong to something else now.
+                        self.boq_view = BoqView::default();
+                        self.catalog_view = CatalogView::default();
+                        self.done = Some(match kept {
+                            Some(path) => (texts::RESTORED_KEPT, path.display().to_string()),
+                            None => (texts::RESTORED, String::new()),
+                        });
+                    }
                     if let Some(id) = done.entry {
                         self.catalog_view.select(id);
                     }
@@ -418,9 +442,26 @@ impl App {
         let not_read = |error: std::io::Error| format!("{} {error}", texts::NOT_READ.get(self.lang));
         match request {
             Request::Save(kind, _) => match files::save(path, kind, &std::mem::take(&mut self.file)) {
-                Ok(path) => self.saved = Some(path.display().to_string()),
+                Ok(path) => self.done = Some((texts::SAVED, path.display().to_string())),
                 Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
             },
+            Request::SaveBackup(_) => {
+                let saved = files::target(path, BACKUP_ENDING)
+                    .map_err(|e| Error::BackupFailed(e.to_string()))
+                    .and_then(|path| self.store.back_up(&path).map(|()| path));
+                if let Some(path) = self.report(saved) {
+                    self.done = Some((texts::BACKED_UP, path.display().to_string()));
+                }
+            }
+            Request::OpenBackup => {
+                let dialog = Store::read_backup(&path)
+                    .and_then(Dialog::restore)
+                    .and_then(|dialog| OpenDialog::new(dialog, &self.store));
+                if let Some(dialog) = self.report(dialog) {
+                    self.notice = None;
+                    self.dialog = Some(dialog);
+                }
+            }
             Request::OpenPicture => {
                 let Some(dialog) = &mut self.dialog else { return };
                 match files::read(&path, files::LARGEST_PICTURE) {
@@ -472,16 +513,24 @@ impl App {
                 if ui.button(texts::COMPANY.get(lang)).on_hover_text(texts::COMPANY_HINT.get(lang)).clicked() {
                     actions.push(Action::Company);
                 }
+                ui.menu_button(texts::DATA.get(lang), |ui| {
+                    if ui.button(texts::SAVE_BACKUP.get(lang)).clicked() {
+                        actions.push(Action::BackUp);
+                    }
+                    if ui.button(texts::RESTORE.get(lang)).clicked() {
+                        actions.push(Action::Restore);
+                    }
+                });
             });
         });
     }
 
     fn notice_bar(&mut self, ui: &mut Ui) {
         let palette = theme::palette(ui);
-        let (text, color, tint) = match (&self.notice, &self.saved) {
+        let (text, color, tint) = match (&self.notice, &self.done) {
             (Some(notice), _) => (notice.clone(), palette.error, palette.error_tint),
-            (None, Some(path)) => {
-                (format!("{} {path}", texts::SAVED.get(self.lang)), palette.accent, palette.accent_tint)
+            (None, Some((text, path))) => {
+                (format!("{} {path}", text.get(self.lang)), palette.accent, palette.accent_tint)
             }
             (None, None) => return,
         };
@@ -496,7 +545,7 @@ impl App {
         });
         if dismissed {
             self.notice = None;
-            self.saved = None;
+            self.done = None;
         }
     }
 

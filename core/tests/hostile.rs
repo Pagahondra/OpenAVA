@@ -395,3 +395,43 @@ fn random_edits_agree_with_a_second_calculation() {
         assert_sound(&store);
     }
 }
+
+/// A stick that forgets, a disk that dies: a backup with wrong bytes is refused, or what it contains can be read.
+#[test]
+fn damaged_backups() {
+    let mut store = Store::open_in_memory().unwrap();
+    filled(&mut store);
+    store.import_tender(None, &gaeb::read(tender::TENDER.as_bytes()).unwrap()).unwrap();
+    let file = std::env::temp_dir().join(format!("openava-{}-damaged.openava", std::process::id()));
+    store.back_up(&file).unwrap();
+    let good = std::fs::read(&file).unwrap();
+    let mut dice = Dice(7);
+    let mut refused = 0;
+    for round in 0..400 {
+        let mut bytes = good.clone();
+        // The first page describes all others and gets its share.
+        let room = if round % 4 == 0 { 4_096 } else { bytes.len() };
+        for _ in 0..=dice.roll(8) {
+            bytes[dice.roll(room)] = dice.roll(256) as u8;
+        }
+        if round % 10 == 0 {
+            bytes.truncate(dice.roll(good.len()));
+        }
+        std::fs::write(&file, bytes).unwrap();
+        let Ok(read) = Store::read_backup(&file).inspect_err(|e| assert!(!e.message(Lang::De).is_empty())) else {
+            refused += 1;
+            continue;
+        };
+        quiet(read.company());
+        quiet(read.search_catalog("", 10));
+        for project in read.projects().unwrap_or_default() {
+            for boq in read.boqs(project.id).unwrap_or_default() {
+                quiet(read.boq_tree(boq.id));
+                quiet(read.check_boq(boq.id));
+                quiet(gaeb::tender_x83(&read, boq.id));
+            }
+        }
+    }
+    std::fs::remove_file(file).unwrap();
+    assert!(refused > 40, "only {refused} were refused");
+}

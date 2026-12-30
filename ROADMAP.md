@@ -43,11 +43,11 @@ The goal is to answer a tender, or write an offer of one's own, and send it.
 - [x] **GAEB offer** (X84) in the structure and version of the client's file, checked against the official schemas
 - [x] **GAEB export** of an LV of one's own (X83), without prices, for example for subcontractors
 - [x] **A README worth looking at**, with pictures of the program
-- [ ] **Backup** of all data into one file, and restoring it
+- [x] **Backup** of all data into one file, and restoring it
 - [ ] **Packages** for Windows, Linux and macOS with checksums, built from a version tag
 - [ ] **Flatpak that updates itself**: a signed repository of our own on GitHub Pages, filled by the release
       workflow, so that Discover and GNOME Software offer every new version
-- [ ] **A copy of the data** before a new version changes the format of the file
+- [x] **A copy of the data** before a new version changes the format of the file
 
 **Exit criteria**: an invented tender is imported, priced, and sent back as X84 and PDF without touching
 another program; both GAEB files are valid against the official schemas; the packages start on a computer

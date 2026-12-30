@@ -1,5 +1,6 @@
 //! The SQLite database. All SQL of OpenAVA lives in this module.
 
+mod backup;
 mod boq;
 mod catalog;
 mod offer;
@@ -15,6 +16,8 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction, Transactio
 use crate::din276::CostGroup;
 use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::text::fold;
+
+pub use backup::ENDING as BACKUP_ENDING;
 
 /// Marks the file as ours: "OAVA".
 const APPLICATION_ID: i32 = 0x4F41_5641;
@@ -42,11 +45,11 @@ impl Store {
             // If this fails, opening the file reports it.
             let _ = std::fs::create_dir_all(folder);
         }
-        Self::prepare(Connection::open(path)?)
+        Self::prepare(Connection::open(path)?, Some(path))
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        Self::prepare(Connection::open_in_memory()?)
+        Self::prepare(Connection::open_in_memory()?, None)
     }
 
     /// A number that changes when another connection has written to the file, for example the
@@ -56,11 +59,12 @@ impl Store {
     }
 
     /// `YYYY-MM-DD`
-    pub(crate) fn today(&self) -> Result<String> {
+    pub fn today(&self) -> Result<String> {
         today(&self.conn)
     }
 
-    fn prepare(conn: Connection) -> Result<Self> {
+    /// With a `file`, a copy of it is kept if it has to be upgraded.
+    fn prepare(conn: Connection, file: Option<&Path>) -> Result<Self> {
         conn.busy_timeout(PATIENCE)?;
         // Look before touching anything: the file may belong to another application.
         // In a transaction, so that it is not seen half created by another process.
@@ -73,6 +77,9 @@ impl Store {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
             |ctx| Ok(fold(ctx.get_raw(0).as_str()?)),
         )?;
+        if let Some(file) = file {
+            backup::before_upgrade(&conn, file)?;
+        }
         let mut store = Self { conn };
         store.migrate()?;
         Ok(store)

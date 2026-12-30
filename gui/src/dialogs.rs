@@ -1,6 +1,7 @@
 //! Everything that is asked in a window of its own: creating, renaming, deleting, inserting.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Button, ComboBox, Context, Id, Key, Layout, Modal, RichText, ScrollArea, Ui};
 use openava_core::check::Severity;
@@ -20,6 +21,8 @@ use crate::{catalog_view, texts, theme, widgets};
 
 /// Offers go to clients in Germany, whatever language the window has.
 const OFFER_LANG: Lang = Lang::De;
+/// How many projects of a backup are named.
+const MAX_PROJECTS: usize = 12;
 const MOST_FAULTS: usize = 4;
 
 /// What the dialog asks, with the answers typed so far.
@@ -72,6 +75,11 @@ pub enum Dialog {
         projects: Vec<(ProjectId, String)>,
         /// Where to put it; a new project if none.
         project: Option<ProjectId>,
+    },
+    Restore {
+        backup: Box<Store>,
+        /// What to recognise it by.
+        contents: Vec<String>,
     },
     Delete {
         target: Target,
@@ -207,8 +215,23 @@ impl Dialog {
         Self::Import { tender: Box::new(tender), projects, project: None }
     }
 
+    /// Names the projects, so that a person sees whether it is the right backup.
+    pub fn restore(backup: Store) -> Result<Self> {
+        let projects = backup.projects()?;
+        let more = projects.len().saturating_sub(MAX_PROJECTS);
+        let name = |project: &Project| Ok(format!("{} ({} LV)", project.name, backup.boqs(project.id)?.len()));
+        let mut contents = projects.iter().take(MAX_PROJECTS).map(name).collect::<Result<Vec<_>>>()?;
+        if more > 0 {
+            contents.push(format!("+ {more}"));
+        }
+        let company = Some(backup.company()?.name).filter(|name| !name.is_empty());
+        contents.splice(0..0, company);
+        Ok(Self::Restore { backup: Box::new(backup), contents })
+    }
+
     fn title(&self) -> Text {
         match self {
+            Self::Restore { .. } => texts::RESTORE,
             Self::Import { .. } => texts::IMPORT,
             Self::Company { .. } => texts::COMPANY_TITLE,
             Self::Offer { .. } => texts::OFFER,
@@ -232,6 +255,7 @@ impl Dialog {
             Self::FromCatalog(_) => texts::INSERT,
             Self::Import { .. } => texts::IMPORT_VERB,
             Self::Company { .. } => texts::SAVE,
+            Self::Restore { .. } => texts::RESTORE_VERB,
             Self::Offer { .. } => texts::SAVE_PDF,
             Self::Delete { .. } => texts::DELETE,
         }
@@ -262,6 +286,8 @@ pub struct Done {
     pub entry: Option<CatalogEntryId>,
     /// A finished file with its suggested name.
     pub file: Option<(FileKind, String, Vec<u8>)>,
+    /// All data are other ones now; with the place of those from before, if there were any.
+    pub restored: Option<Option<PathBuf>>,
     /// The next dialog.
     pub next: Option<Dialog>,
 }
@@ -414,6 +440,18 @@ impl OpenDialog {
                 None
             }
             Dialog::SaveToCatalog { trade, .. } => Some(widgets::input(ui, texts::TRADE.get(lang), "", trade)),
+            Dialog::Restore { contents, .. } => {
+                ui.label(texts::RESTORE_WARNING.get(lang));
+                ui.add_space(6.0);
+                widgets::caption(ui, texts::BACKUP_CONTENTS.get(lang));
+                if contents.is_empty() {
+                    ui.label(texts::NO_PROJECTS.get(lang));
+                }
+                for line in contents {
+                    ui.add(egui::Label::new(&*line).truncate());
+                }
+                None
+            }
             Dialog::Delete { name, consequence, .. } => {
                 ui.label(RichText::new(&*name).strong());
                 ui.label(consequence.get(lang));
@@ -495,6 +533,7 @@ impl OpenDialog {
             }
             Dialog::Import { tender, project, .. } => done.boq = Some(store.import_tender(*project, tender)?.id),
             Dialog::FromCatalog(insertion) => done.item = insertion.insert(store, lang)?,
+            Dialog::Restore { backup, .. } => done.restored = Some(store.restore(backup)?),
             Dialog::Delete { target, .. } => match *target {
                 Target::Project(id) => store.delete_project(id)?,
                 Target::Boq(id) => store.delete_boq(id)?,

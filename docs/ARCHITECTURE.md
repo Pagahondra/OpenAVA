@@ -60,6 +60,15 @@ stable and the C dependency is gone.
   size and language. New views and dialogs are added there.
 - `gui/tests/pictures.rs` renders the window to pictures, for looking at a change.
 
+### Backup
+
+- A backup (`store/backup.rs`) is a database in one file, made with `VACUUM INTO` beside the data and then copied to
+  its place, so that a stick or network folder never holds half of one. It replaces an earlier file only when complete.
+- Restoring reads the backup into a temporary database, brings it up to date, and checks pages, references, tables and
+  columns. Only then are all data replaced in one step, also for other processes that have the file open.
+- OpenAVA makes a copy by itself before a new version changes the format of the file and before restoring. It goes into
+  the folder `Sicherungen` beside the database. If the copy fails, nothing is changed.
+
 ### The PDF offer
 
 - `core/src/pdf/offer.rs` decides what is said, `sheet.rs` places it on pages, `write.rs` turns the
@@ -107,7 +116,7 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Can a person work with the window? | `gui/tests/window.rs` |
 | Does the PDF say everything, in the right place? | `core/tests/offer.rs`, read back with `pdftotext`; `core/src/pdf/tests.rs` |
 | Is the PDF valid? | CI: `qpdf` for the structure, veraPDF for PDF/A-2b |
-| Can an older file still be opened? | `core/tests/files.rs` |
+| Can an older file still be opened, does a backup bring everything back? | `core/tests/files.rs`, damaged ones in `hostile.rs` |
 | Is a tender read completely, and are harmful or damaged files refused? | `core/tests/gaeb.rs`, invented files valid against the official schemas |
 | Are the GAEB files we write correct? | `core/tests/x84.rs` and `x83.rs`, which also reads its files again; on Linux `xmllint` checks every file against the official schemas, fetched by `scripts/gaeb-schemas.sh` |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
