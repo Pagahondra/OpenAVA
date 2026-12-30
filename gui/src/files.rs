@@ -93,7 +93,8 @@ pub fn name(title: &str, kind: FileKind) -> String {
 /// Where to write, with the ending that not every file dialog adds by itself. If it is added here, nobody
 /// was asked about a file that has this name already, so that one is left alone.
 pub fn target(chosen: PathBuf, ending: &str) -> std::io::Result<PathBuf> {
-    if chosen.extension().is_some_and(|there| there.eq_ignore_ascii_case(ending)) {
+    // A portal hands on this one name only. A file with another name would seem to be saved, but stay hidden.
+    if from_portal(&chosen) || chosen.extension().is_some_and(|there| there.eq_ignore_ascii_case(ending)) {
         return Ok(chosen);
     }
     let mut name = chosen.into_os_string();
@@ -101,6 +102,25 @@ pub fn target(chosen: PathBuf, ending: &str) -> std::io::Result<PathBuf> {
     name.push(ending);
     let path = PathBuf::from(name);
     if path.exists() { Err(std::io::ErrorKind::AlreadyExists.into()) } else { Ok(path) }
+}
+
+/// Whether the file lies outside the sandbox of a Flatpak and was handed in by the file dialog.
+fn from_portal(path: &Path) -> bool {
+    let mut folders = path.iter().skip(1);
+    folders.next().is_some_and(|name| name == "run")
+        && match folders.next() {
+            Some(name) if name == "user" => folders.nth(1).is_some_and(|name| name == "doc"),
+            Some(name) if name == "flatpak" => folders.next().is_some_and(|name| name == "doc"),
+            _ => false,
+        }
+}
+
+/// How to name a saved file to a person. The path of a portal means nothing to anybody.
+pub fn shown(path: &Path) -> String {
+    match path.file_name() {
+        Some(name) if from_portal(path) => name.to_string_lossy().into_owned(),
+        _ => path.display().to_string(),
+    }
 }
 
 /// Writes the file and returns where it went.
@@ -128,5 +148,18 @@ mod tests {
         assert_eq!(name("Angebot 2026/17", FileKind::Pdf), "Angebot 2026-17.pdf");
         assert_eq!(name("Angebot ..\\..\\x:*?", FileKind::Pdf), "Angebot ..-..-x---.pdf");
         assert_eq!(name("Angebot Ä 1. ", FileKind::X84), "Angebot Ä 1.X84");
+    }
+
+    // Tried out with Flatpak 1.18: `offer.X84` beside the chosen `offer` became `.xdp-offer.X84-7R3oPQ`.
+    #[test]
+    fn a_file_from_a_portal_keeps_its_name() {
+        for portal in ["/run/user/1000/doc/Y_zsc/offer", "/run/flatpak/doc/Y_zsc/offer"] {
+            assert_eq!(target(portal.into(), "X84").unwrap(), Path::new(portal));
+            assert_eq!(shown(Path::new(portal)), "offer");
+        }
+        for other in ["/home/name/doc/offer", "/run/user/1000/gvfs/share/offer", "/run/media/name/doc/offer", "offer"] {
+            assert_eq!(target(other.into(), "X84").unwrap(), PathBuf::from(format!("{other}.X84")));
+            assert_eq!(shown(Path::new(other)), other);
+        }
     }
 }

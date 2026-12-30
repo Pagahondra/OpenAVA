@@ -1,5 +1,6 @@
 # Builds the packages for every system. A version tag (v0.1.0) publishes them as a release. Started by hand, or by a
-# pull request that changes the packaging, they stay with the run as artifacts.
+# pull request that changes the packaging, they stay with the run as artifacts. A tag without a suffix such as -rc.1
+# also fills the Flatpak repository at https://pagahondra.github.io/OpenAVA, from which installed Flatpaks update.
 name: Release
 
 on:
@@ -111,6 +112,88 @@ jobs:
           name: picture-${{ matrix.package }}-${{ matrix.arch }}
           path: window.png
 
+  flatpak:
+    name: Flatpak ${{ matrix.arch }}
+    needs: linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openava-linux-${{ matrix.arch }}
+          path: built
+      # Ubuntu does not let programs make a sandbox of their own, which is what Flatpak does.
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends flatpak flatpak-builder librsvg2-common
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: packaging/flatpak.sh built/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  # Signs with the key of the releases, which is a secret of the environment "flatpak" and only there for version tags.
+  # Everything else is signed with a key made for the moment.
+  flatpak-site:
+    name: Flatpak repository
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ github.ref_type == 'tag' && 'flatpak' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: unsigned-*
+          merge-multiple: true
+          path: unsigned
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends flatpak ostree gnupg dbus-x11 \
+            xvfb xdotool imagemagick mesa-vulkan-drivers
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Key for a trial
+        if: github.ref_type != 'tag'
+        run: gpg --batch --passphrase '' --quick-generate-key 'OpenAVA trial' ed25519 sign never
+      - name: Key of the releases
+        if: github.ref_type == 'tag'
+        env:
+          FLATPAK_SIGNING_KEY: ${{ secrets.FLATPAK_SIGNING_KEY }}
+          FINGERPRINT: ${{ vars.FLATPAK_FINGERPRINT }}
+        run: |
+          [ -n "$FINGERPRINT" ]
+          echo "FINGERPRINT=$FINGERPRINT" >> "$GITHUB_ENV"
+          gpg --batch --quiet --import <<< "$FLATPAK_SIGNING_KEY"
+      - run: packaging/flatpak-site.sh unsigned site
+      - run: dbus-run-session -- packaging/flatpak-check.sh site window.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openava-flatpak
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: picture-flatpak
+          path: window.png
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
   windows:
     name: Windows
     runs-on: windows-latest
@@ -160,7 +243,7 @@ jobs:
   release:
     name: Publish
     if: github.ref_type == 'tag'
-    needs: [linux, arch, linux-check, windows, macos]
+    needs: [linux, arch, linux-check, flatpak-site, windows, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -180,3 +263,20 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then trial=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenAVA ${GITHUB_REF_NAME#v}" --generate-notes "${trial[@]}"
+
+  # Only once the release is there, and not for trials: whoever has the Flatpak gets the update from here.
+  flatpak-publish:
+    name: Publish the Flatpak repository
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

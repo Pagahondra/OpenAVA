@@ -71,12 +71,25 @@ nothing is uploaded from a computer of ours.
 | macOS | `.dmg` for Apple and Intel processors | `packaging/macos.sh` |
 | Linux, x86_64 and aarch64 | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | `packaging/linux.sh` |
 | Arch Linux | `.pkg.tar.zst` | `packaging/arch.sh` |
+| Any Linux with Flatpak | `.flatpak`, and the repository for updates | `packaging/flatpak.sh`, `packaging/flatpak-site.sh` |
 
 - Desktop entry, metadata and the installer's definition are written by these scripts, and `gui/icon.rs` draws all icons
   from `docs/images/icon.svg`, so there is nothing to keep in step by hand.
 - Every package carries our licences and those of all crates and fonts (`packaging/licences.sh`).
 - Tools are downloaded in fixed versions and checked against their checksums.
 - The Windows and macOS files are not signed with a bought certificate, so both systems warn before the first start.
+
+### The Flatpak repository
+
+<https://pagahondra.github.io/OpenAVA> holds the newest version for Flatpak, built anew by every release. Whoever installed
+OpenAVA from there, or from the `.flatpak` of a release, gets new versions through their software centre.
+
+- Everything in it is signed. The secret key is the secret `FLATPAK_SIGNING_KEY` of the environment `flatpak`, which only
+  opens for tags `v*`; its fingerprint is the variable `FLATPAK_FINGERPRINT` there. A trial uses a key made for the moment.
+- **The key must not get lost or leak.** GitHub does not show it again, so the maintainer keeps a copy offline. With another
+  key every user would have to install OpenAVA anew, and whoever has it could send them any program as an update.
+- The sandbox has no access to files or the network. The file dialog hands in the one file that was picked, under that name
+  only.
 
 ## Settings on GitHub
 

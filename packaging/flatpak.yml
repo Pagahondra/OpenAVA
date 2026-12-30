@@ -1,0 +1,23 @@
+# The Flatpak, built by flatpak.sh from the archive linux.sh wrote: the same program as in the other packages.
+id: io.github.pagahondra.openava
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: openava
+# No access to files or to the network. A file somebody picks in the file dialog is handed in by the desktop.
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+modules:
+  - name: openava
+    buildsystem: simple
+    build-commands:
+      - cp -R bin share /app/
+    build-options:
+      strip: false
+      no-debuginfo: true
+    sources:
+      - type: dir
+        path: ../target/packaging/stage
