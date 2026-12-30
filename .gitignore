@@ -11,10 +11,16 @@
 *.sqlite
 *.sqlite3
 
-# Exports produced by the application
-*.x83
-*.X83
+# Tenders, offers and other documents. The hooks refuse them as well (docs/REPOSITORY.md).
+*.[xXdDpP]8[0-9]
+*.pdf
+*.PDF
+*.xls*
+*.doc*
+*.csv
+*.zip
 /exports/
+/private/
 
 # Official GAEB schemas (fetched by scripts/fetch-gaeb-schemas.sh, not redistributed)
 /schemas/

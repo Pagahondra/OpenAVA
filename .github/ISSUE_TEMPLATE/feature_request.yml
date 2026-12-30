@@ -1,0 +1,15 @@
+name: Idea / Vorschlag
+description: Something OpenAVA should be able to do
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to get done?
+      description: The task from daily work, without client data. English or German. / Die Aufgabe aus der Praxis, ohne Kundendaten.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could OpenAVA help with it?

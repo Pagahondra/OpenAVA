@@ -1,0 +1,2 @@
+# Files of other types that may be in the repository, each reviewed by a person.
+# <blob hash from `git hash-object <file>`>  <path>

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs before anything leaves this computer.
+set -euo pipefail
+check="$(git rev-parse --show-toplevel)/scripts/check-private-data.sh"
+while read -r _ local_sha remote_ref remote_sha; do
+    # An all-zero remote_sha means main does not exist yet: the first push into an empty repository.
+    if [ "$remote_ref" = refs/heads/main ] && ! [[ "$remote_sha" =~ ^0+$ ]]; then
+        echo "main only changes through merged pull requests. Push a branch and open one." >&2
+        exit 1
+    fi
+    [[ "$local_sha" =~ ^0+$ ]] && continue # deleting a remote branch
+    "$check" commits "$local_sha" --not "--remotes=$1"
+done
