@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>OpenAVA</title>
+  <!-- A house whose walls are an LV: numbers on the left, amounts on the right, the sum below. -->
+  <rect width="512" height="512" rx="112" fill="#0b6a5b"/>
+  <path d="M256 84 424 212V404a24 24 0 0 1-24 24H112a24 24 0 0 1-24-24V212Z" fill="#fff" stroke="#fff" stroke-width="20" stroke-linejoin="round"/>
+  <g fill="#0b6a5b">
+    <rect x="124" y="232" width="44" height="26" rx="13"/>
+    <rect x="192" y="232" width="100" height="26" rx="13"/>
+    <rect x="332" y="232" width="56" height="26" rx="13"/>
+    <rect x="124" y="288" width="44" height="26" rx="13"/>
+    <rect x="192" y="288" width="76" height="26" rx="13"/>
+    <rect x="332" y="288" width="56" height="26" rx="13"/>
+  </g>
+  <rect x="112" y="344" width="288" height="60" rx="14" fill="#5cc2ae"/>
+  <rect x="292" y="361" width="88" height="26" rx="13" fill="#0c1f1b"/>
+</svg>

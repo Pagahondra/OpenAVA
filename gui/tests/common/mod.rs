@@ -27,8 +27,14 @@ pub use overlap::overlaps;
 pub type Window = Harness<'static, App>;
 
 pub fn window(store: Store) -> Window {
+    window_at(store, 1.0)
+}
+
+/// On a screen with this many pixels per point.
+pub fn window_at(store: Store, pixels: f32) -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(1360.0, 820.0))
+        .with_pixels_per_point(pixels)
         .with_step_dt(0.05)
         .with_max_steps(200)
         .build_eframe(move |cc| App::new(cc, store));
