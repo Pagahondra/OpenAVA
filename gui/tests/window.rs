@@ -326,3 +326,20 @@ fn a_small_window_still_shows_the_sums() {
     assert!(check.right() <= net.left(), "{check} {net}");
     assert!(w.get_by_label("71.364,51 €").rect().right() <= 900.0);
 }
+
+/// Enter on a hit picks it. It must not insert it before the questions are answered.
+#[test]
+fn picking_by_keyboard_does_not_confirm() {
+    let mut w = window(large());
+    press(&mut w, "LV 01  Rohbauarbeiten");
+    w.get_by_label("01.0010").click();
+    w.run();
+    press(&mut w, "Aus Katalog …");
+    w.get_by_role_and_label(Role::Button, "Fundamentbeton C25/30 214,00 € / m³").focus();
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(value(&w, "Menge (m³)"), "");
+    enter(&mut w, "Menge (m³)", "3");
+    assert_eq!(value(&w, "Menge 01.0030"), "3,000");
+}

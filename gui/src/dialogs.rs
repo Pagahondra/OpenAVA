@@ -216,8 +216,10 @@ impl OpenDialog {
             ctx.request_repaint();
         }
         let deletes = matches!(self.dialog, Dialog::Delete { .. });
-        // Enter confirms, except where it would destroy something.
-        let enter = !deletes && !popup_open && self.dialog.is_ready() && ctx.input(|i| i.key_pressed(Key::Enter));
+        // Enter confirms, except where it would destroy something. A text field gives up the
+        // cursor on Enter; a button keeps it, and then Enter was meant for the button.
+        let for_dialog = ctx.input(|i| i.key_pressed(Key::Enter)) && ctx.memory(|m| m.focused().is_none());
+        let enter = for_dialog && !deletes && !popup_open && self.dialog.is_ready();
         if modal.inner != Answer::Open {
             modal.inner
         } else if enter {
