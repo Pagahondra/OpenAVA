@@ -54,18 +54,16 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  # Free for public repositories. While this one is private, these runners use up the monthly minutes several times faster.
+  # macOS runners are scarce: a job can wait for one far longer than it runs. So macOS is checked on main, after the merge,
+  # and holds up no pull request.
   other-systems:
-    name: ${{ matrix.name }}
-    if: ${{ !github.event.repository.private }}
+    name: Other systems
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Windows, runner: windows-latest }
-          - { name: macOS, runner: macos-latest }
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
