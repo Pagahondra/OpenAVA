@@ -9,6 +9,11 @@ license.workspace = true
 [dependencies]
 # SQLite is C, compiled in; the one exception to "pure Rust" (docs/ARCHITECTURE.md).
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+# Writes the PDF. `raster-images` is for the logo.
+krilla = "0.8.2"
+# The same version as in krilla, so that measured and drawn widths agree.
+rustybuzz = "0.20.1"
+ttf-noto-sans = { version = "0.1.2", features = ["bold"] }
 
 [lints]
 workspace = true

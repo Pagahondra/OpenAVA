@@ -266,3 +266,32 @@ pub struct NewCatalogPrice {
     pub source: PriceSource,
     pub note: String,
 }
+
+/// The own company, as it appears on an offer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Company {
+    pub name: String,
+    /// Street and town, one below the other.
+    pub address: String,
+    /// Telephone, e-mail and the like, one below the other.
+    pub contact: String,
+    /// At the foot of every page: tax numbers, bank account, register.
+    pub footer: String,
+    /// PNG or JPEG.
+    pub logo: Option<Vec<u8>>,
+}
+
+/// What turns an LV into an offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub number: String,
+    /// `YYYY-MM-DD`
+    pub date: String,
+    pub valid_until: Option<String>,
+    /// Name and address as on the envelope.
+    pub client: String,
+    pub intro: String,
+    pub closing: String,
+    /// Prints the Langtexte, not just the Kurztexte.
+    pub long_texts: bool,
+}

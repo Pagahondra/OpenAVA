@@ -6,7 +6,9 @@
 
 use std::time::{Duration, Instant};
 
+use openava_core::i18n::Lang;
 use openava_core::model::*;
+use openava_core::pdf::offer_pdf;
 use openava_core::{Quantity, Store, UnitPrice};
 
 fn timed<T>(what: &str, limit: Duration, work: impl FnOnce() -> T) -> T {
@@ -68,4 +70,21 @@ fn a_large_catalogue() {
     let hits =
         timed("searching 5,000 entries", Duration::from_secs(3), || store.search_catalog("wand 4999", 500).unwrap());
     assert_eq!(hits.len(), 1);
+}
+
+#[test]
+fn a_long_offer() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.save_company(&Company { name: "Musterbau".into(), ..Company::default() }).unwrap();
+    let project = store.create_project("Musterhaus", "").unwrap().id;
+    let boq = store.create_boq(project, &NewBoq::new("LV 01", "Gesamt")).unwrap().id;
+    for _ in 0..5 {
+        let title = store.add_section(boq, None, SectionKind::Title, None, "Titel").unwrap().id;
+        for _ in 0..200 {
+            let long_text = "Mauerwerk herstellen. ".repeat(40);
+            store.add_item(title, &NewItem { short_text: "Wand".into(), long_text, ..NewItem::default() }).unwrap();
+        }
+    }
+    let pdf = timed("a PDF of 1,000 positions", Duration::from_secs(40), || offer_pdf(&store, boq, Lang::De).unwrap());
+    assert!(pdf.len() < 1_000_000, "{} bytes", pdf.len());
 }

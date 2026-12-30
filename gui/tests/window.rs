@@ -3,13 +3,20 @@
 
 mod common;
 
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::channel;
+
 use common::*;
 use eframe::App as _;
 use eframe::egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::kittest::Queryable;
 use openava_core::din276::CostGroup;
+use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::{Money, Store};
+use openava_gui::Request;
 
 #[test]
 fn from_nothing_to_a_priced_lv() {
@@ -342,4 +349,105 @@ fn picking_by_keyboard_does_not_confirm() {
     assert_eq!(value(&w, "Menge (m³)"), "");
     enter(&mut w, "Menge (m³)", "3");
     assert_eq!(value(&w, "Menge 01.0030"), "3,000");
+}
+
+/// Answers the file dialog with this path, and notes what was asked.
+fn choose(window: &mut Window, path: Option<PathBuf>) -> Rc<RefCell<Vec<Request>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let notes = asked.clone();
+    window.state_mut().set_chooser(Box::new(move |request, _, _| {
+        notes.borrow_mut().push(request.clone());
+        let (sender, receiver) = channel();
+        sender.send(path.clone()).unwrap();
+        receiver
+    }));
+    asked
+}
+
+/// A name in the folder for temporary files that no other test uses.
+fn temporary(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("openava-{}-{name}", std::process::id()))
+}
+
+#[test]
+fn from_the_company_to_the_pdf() {
+    let mut w = window(small());
+    let path = temporary("offer");
+    let asked = choose(&mut w, Some(path.clone()));
+
+    // The company comes first, then the offer that was asked for.
+    press(&mut w, "Angebot …");
+    write(&mut w, "Firmenname", "Musterbau GmbH");
+    write(&mut w, "Anschrift", "Beispielweg 1");
+    press(&mut w, "Speichern");
+    write(&mut w, "Angebotsnummer", "2026/17");
+    write(&mut w, "Datum", "30.12.2026");
+    write(&mut w, "Gültig bis", "29.12.2026");
+    write(&mut w, "Empfänger, wie auf dem Umschlag", "Max Mustermann");
+    press(&mut w, "PDF speichern …");
+    w.get_by_label("Gültig bis: liegt vor dem Angebotsdatum");
+    assert!(asked.borrow().is_empty());
+
+    write(&mut w, "Gültig bis", " ");
+    press(&mut w, "PDF speichern …");
+    assert_eq!(*asked.borrow(), [Request::SavePdf("Angebot 2026-17.pdf".into())]);
+    let written = path.with_extension("pdf");
+    assert!(std::fs::read(&written).unwrap().starts_with(b"%PDF-"));
+    std::fs::remove_file(&written).unwrap();
+    w.get_by_label(&format!("Gespeichert: {}", written.display()));
+
+    let store = w.state().store();
+    assert_eq!(store.company().unwrap().name, "Musterbau GmbH");
+    let offer = store.offer(tree(&w).boq.id, Lang::De).unwrap();
+    assert_eq!((offer.number.as_str(), offer.date.as_str(), offer.valid_until), ("2026/17", "2026-12-30", None));
+    assert_eq!(offer.client, "Max Mustermann");
+}
+
+#[test]
+fn an_offer_without_a_file() {
+    let mut store = small();
+    store.save_company(&company()).unwrap();
+    let mut w = window(store);
+    let asked = choose(&mut w, None);
+    press(&mut w, "Angebot …");
+    w.get_by_label("Vor dem Versenden noch zu klären:");
+    w.get_by_label("01.0020  Der Einheitspreis fehlt");
+    write(&mut w, "Angebotsnummer", "A 7");
+    press(&mut w, "Speichern");
+    assert!(asked.borrow().is_empty());
+    assert_eq!(w.state().store().offer(tree(&w).boq.id, Lang::De).unwrap().number, "A 7");
+
+    // The file dialog can be given up, and a folder that does not exist is reported.
+    press(&mut w, "Angebot …");
+    press(&mut w, "PDF speichern …");
+    assert_eq!(asked.borrow().len(), 1);
+    choose(&mut w, Some(temporary("missing").join("a.pdf")));
+    press(&mut w, "Angebot …");
+    press(&mut w, "PDF speichern …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Datei konnte nicht gespeichert werden:")));
+}
+
+#[test]
+fn a_logo_is_chosen_and_removed() {
+    let mut store = small();
+    store.save_company(&company()).unwrap();
+    let mut w = window(store);
+    let path = temporary("logo.png");
+    image::RgbaImage::new(40, 20).save(&path).unwrap();
+    choose(&mut w, Some(path.clone()));
+    press(&mut w, "Firma");
+    press(&mut w, "Bild auswählen …");
+    w.get_by_label("Logo: ist hinterlegt");
+    press(&mut w, "Speichern");
+    assert_eq!(w.state().store().company().unwrap().logo, Some(std::fs::read(&path).unwrap()));
+
+    std::fs::write(&path, "kein Bild").unwrap();
+    press(&mut w, "Firma");
+    press(&mut w, "Bild auswählen …");
+    press(&mut w, "Speichern");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Logo: ist kein lesbares PNG- oder JPEG-Bild")));
+    press(&mut w, "Entfernen");
+    press(&mut w, "Speichern");
+    assert_eq!(w.state().store().company().unwrap().logo, None);
+    std::fs::remove_file(&path).unwrap();
 }

@@ -14,6 +14,9 @@ path = "src/main.rs"
 openava-core.workspace = true
 # `persistence` remembers window size and settings.
 eframe = { version = "0.38", features = ["persistence"] }
+# File dialogs of the operating system; on Linux through the desktop portal, without GTK.
+rfd = "0.18"
+pollster = "1"
 egui_extras = { version = "0.38", default-features = false }
 
 [dev-dependencies]

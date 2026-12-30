@@ -3,27 +3,71 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Button, ComboBox, Context, Id, Key, Layout, Modal, RichText, ScrollArea, Ui};
+use openava_core::check::Severity;
 use openava_core::i18n::{Lang, Text};
 use openava_core::model::{
-    Boq, BoqId, CatalogEntry, CatalogEntryId, CatalogPrice, CatalogPriceId, CatalogText, ItemId, ItemNode, NewBoq,
-    NewCatalogPrice, PriceSource, Project, ProjectId, SectionId, SectionKind, SectionNode,
+    Boq, BoqId, CatalogEntry, CatalogEntryId, CatalogPrice, CatalogPriceId, CatalogText, Company, ItemId, ItemNode,
+    NewBoq, NewCatalogPrice, Offer, PriceSource, Project, ProjectId, SectionId, SectionKind, SectionNode,
 };
+use openava_core::pdf::offer_pdf;
 use openava_core::{
     Quantity, Result, Store, UnitPrice, format_date, format_percent, parse_date, parse_percent, placeholder,
 };
 
-use crate::{catalog_view, texts, theme, widgets};
+use crate::{catalog_view, files, texts, theme, widgets};
+
+/// Offers go to clients in Germany, whatever language the window has.
+const OFFER_LANG: Lang = Lang::De;
+const MOST_FAULTS: usize = 4;
 
 /// What the dialog asks, with the answers typed so far.
 #[derive(Debug)]
 pub enum Dialog {
-    Project { id: Option<ProjectId>, name: String, description: String },
-    Boq { id: Result<BoqId, ProjectId>, name: String, title: String, vat: String },
-    Entry { short_text: String, unit: String, trade: String, price: String },
-    Price { entry: CatalogEntryId, price: String, valid_from: String, source: PriceSource, note: String },
-    SaveToCatalog { item: ItemId, trade: String },
+    Project {
+        id: Option<ProjectId>,
+        name: String,
+        description: String,
+    },
+    Boq {
+        id: Result<BoqId, ProjectId>,
+        name: String,
+        title: String,
+        vat: String,
+    },
+    Entry {
+        short_text: String,
+        unit: String,
+        trade: String,
+        price: String,
+    },
+    Price {
+        entry: CatalogEntryId,
+        price: String,
+        valid_from: String,
+        source: PriceSource,
+        note: String,
+    },
+    SaveToCatalog {
+        item: ItemId,
+        trade: String,
+    },
     FromCatalog(Insertion),
-    Delete { target: Target, name: String, consequence: Text },
+    /// With `then`, the offer of this LV is what was asked for.
+    Company {
+        company: Company,
+        then: Option<BoqId>,
+    },
+    Offer {
+        boq: BoqId,
+        offer: Offer,
+        /// What the check says against sending it.
+        faults: Vec<String>,
+    },
+    Delete {
+        target: Target,
+        name: String,
+        consequence: Text,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -121,8 +165,37 @@ impl Dialog {
         })
     }
 
+    pub fn company(store: &Store, then: Option<BoqId>) -> Result<Self> {
+        Ok(Self::Company { company: store.company()?, then })
+    }
+
+    /// Asks for the company first if it is still missing. Dates are shown as people write them.
+    pub fn offer(store: &Store, boq: BoqId, lang: Lang) -> Result<Self> {
+        if store.company()?.name.is_empty() {
+            return Self::company(store, Some(boq));
+        }
+        let mut offer = store.offer(boq, OFFER_LANG)?;
+        offer.date = format_date(&offer.date, lang);
+        offer.valid_until = offer.valid_until.map(|date| format_date(&date, lang));
+        let mut findings = store.check_boq(boq)?;
+        findings.retain(|finding| finding.code.severity() > Severity::Hint);
+        findings.sort_by_key(|finding| std::cmp::Reverse(finding.code.severity()));
+        let more = findings.len().saturating_sub(MOST_FAULTS);
+        let mut faults: Vec<String> = findings
+            .iter()
+            .take(MOST_FAULTS)
+            .map(|finding| format!("{}  {}", finding.oz, finding.message(lang)).trim_start().to_owned())
+            .collect();
+        if more > 0 {
+            faults.push(format!("+ {more} {}", texts::MORE_FAULTS.get(lang)));
+        }
+        Ok(Self::Offer { boq, offer, faults })
+    }
+
     fn title(&self) -> Text {
         match self {
+            Self::Company { .. } => texts::COMPANY_TITLE,
+            Self::Offer { .. } => texts::OFFER,
             Self::Project { id: None, .. } => texts::NEW_PROJECT,
             Self::Project { .. } => texts::EDIT_PROJECT,
             Self::Boq { id: Err(_), .. } => texts::NEW_BOQ,
@@ -141,6 +214,8 @@ impl Dialog {
             Self::Project { id: Some(_), .. } | Self::Boq { id: Ok(_), .. } | Self::SaveToCatalog { .. } => texts::SAVE,
             Self::Project { .. } | Self::Boq { .. } | Self::Entry { .. } | Self::Price { .. } => texts::CREATE,
             Self::FromCatalog(_) => texts::INSERT,
+            Self::Company { .. } => texts::SAVE,
+            Self::Offer { .. } => texts::SAVE_PDF,
             Self::Delete { .. } => texts::DELETE,
         }
     }
@@ -155,6 +230,9 @@ pub enum Answer {
     Open,
     Cancel,
     Confirm,
+    /// Stores an offer without making a PDF.
+    Store,
+    ChooseLogo,
 }
 
 /// What to show after a dialog has done its work.
@@ -163,6 +241,10 @@ pub struct Done {
     pub boq: Option<BoqId>,
     pub item: Option<ItemId>,
     pub entry: Option<CatalogEntryId>,
+    /// A finished file and its suggested name.
+    pub pdf: Option<(String, Vec<u8>)>,
+    /// The next dialog.
+    pub next: Option<Dialog>,
 }
 
 #[derive(Debug)]
@@ -173,6 +255,7 @@ pub struct OpenDialog {
     fresh: bool,
     /// Where it was drawn last.
     place: egui::Rect,
+    choose_logo: bool,
 }
 
 impl OpenDialog {
@@ -180,11 +263,17 @@ impl OpenDialog {
         if let Dialog::FromCatalog(insertion) = &mut dialog {
             insertion.hits = store.search_catalog("", catalog_view::MAX_HITS)?;
         }
-        Ok(Self { dialog, error: None, fresh: true, place: egui::Rect::NOTHING })
+        Ok(Self { dialog, error: None, fresh: true, place: egui::Rect::NOTHING, choose_logo: false })
+    }
+
+    pub fn set_logo(&mut self, picture: Vec<u8>) {
+        if let Dialog::Company { company, .. } = &mut self.dialog {
+            company.logo = Some(picture);
+        }
     }
 
     pub fn show(&mut self, ctx: &Context, store: &Store, lang: Lang) -> Answer {
-        let wide = matches!(self.dialog, Dialog::FromCatalog(_));
+        let wide = matches!(self.dialog, Dialog::FromCatalog(_) | Dialog::Offer { .. });
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(20);
         // Decided before drawing: a click on the way out closes the list, not the dialog.
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -220,7 +309,9 @@ impl OpenDialog {
         // cursor on Enter; a button keeps it, and then Enter was meant for the button.
         let for_dialog = ctx.input(|i| i.key_pressed(Key::Enter)) && ctx.memory(|m| m.focused().is_none());
         let enter = for_dialog && !deletes && !popup_open && self.dialog.is_ready();
-        if modal.inner != Answer::Open {
+        if std::mem::take(&mut self.choose_logo) {
+            Answer::ChooseLogo
+        } else if modal.inner != Answer::Open {
             modal.inner
         } else if enter {
             Answer::Confirm
@@ -236,10 +327,14 @@ impl OpenDialog {
         let palette = theme::palette(ui);
         let fill = if matches!(self.dialog, Dialog::Delete { .. }) { palette.error } else { palette.accent };
         let mut answer = Answer::Open;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
             let text = RichText::new(self.dialog.verb().get(lang)).color(palette.on_accent);
             if ui.add_enabled(self.dialog.is_ready(), Button::new(text).fill(fill)).clicked() {
                 answer = Answer::Confirm;
+            }
+            if matches!(self.dialog, Dialog::Offer { .. }) && ui.button(texts::SAVE.get(lang)).clicked() {
+                answer = Answer::Store;
             }
             if ui.button(texts::CANCEL.get(lang)).clicked() {
                 answer = Answer::Cancel;
@@ -284,6 +379,12 @@ impl OpenDialog {
                 widgets::input(ui, texts::NOTE.get(lang), "", note);
                 Some(first)
             }
+            Dialog::Company { company, .. } => {
+                let (first, choose) = company_fields(ui, company, lang);
+                self.choose_logo |= choose;
+                Some(first)
+            }
+            Dialog::Offer { offer, faults, .. } => Some(offer_fields(ui, offer, faults, lang)),
             Dialog::SaveToCatalog { trade, .. } => Some(widgets::input(ui, texts::TRADE.get(lang), "", trade)),
             Dialog::Delete { name, consequence, .. } => {
                 ui.label(RichText::new(&*name).strong());
@@ -300,7 +401,7 @@ impl OpenDialog {
         }
     }
 
-    pub fn confirm(&self, store: &mut Store, lang: Lang) -> Result<Done> {
+    pub fn confirm(&self, store: &mut Store, lang: Lang, with_pdf: bool) -> Result<Done> {
         let mut done = Done::default();
         match &self.dialog {
             Dialog::Project { id: None, name, description } => {
@@ -344,6 +445,23 @@ impl OpenDialog {
             Dialog::SaveToCatalog { item, trade } => {
                 done.entry = Some(store.save_item_to_catalog(*item, trade)?.id);
             }
+            Dialog::Company { company, then } => {
+                store.save_company(company)?;
+                done.next = then.map(|boq| Dialog::offer(store, boq, lang)).transpose()?;
+            }
+            Dialog::Offer { boq, offer, .. } => {
+                let valid_until = offer.valid_until.as_deref().map(|date| parse_date(date, lang));
+                let offer = Offer {
+                    date: parse_date(&offer.date, lang),
+                    valid_until: valid_until.filter(|date| !date.is_empty()),
+                    ..offer.clone()
+                };
+                let offer = store.save_offer(*boq, &offer)?;
+                if with_pdf {
+                    let name = files::pdf_name(&format!("Angebot {}", offer.number));
+                    done.pdf = Some((name, offer_pdf(store, *boq, OFFER_LANG)?));
+                }
+            }
             Dialog::FromCatalog(insertion) => done.item = insertion.insert(store, lang)?,
             Dialog::Delete { target, .. } => match *target {
                 Target::Project(id) => store.delete_project(id)?,
@@ -356,6 +474,49 @@ impl OpenDialog {
         }
         Ok(done)
     }
+}
+
+/// Returns the first field and whether a picture is to be chosen.
+fn company_fields(ui: &mut Ui, company: &mut Company, lang: Lang) -> (egui::Response, bool) {
+    ui.label(widgets::muted(ui, texts::COMPANY_HINT.get(lang)));
+    let first = widgets::input(ui, texts::COMPANY_NAME.get(lang), "", &mut company.name);
+    widgets::area(ui, texts::ADDRESS.get(lang), 2, &mut company.address);
+    widgets::area(ui, texts::CONTACT.get(lang), 3, &mut company.contact);
+    widgets::area(ui, texts::FOOTER.get(lang), 3, &mut company.footer);
+    let state = if company.logo.is_some() { texts::LOGO_THERE } else { texts::LOGO_NONE };
+    widgets::caption(ui, &format!("{}: {}", texts::LOGO.get(lang), state.get(lang)));
+    let mut choose = false;
+    ui.horizontal(|ui| {
+        choose = ui.button(texts::CHOOSE_PICTURE.get(lang)).clicked();
+        if company.logo.is_some() && ui.button(texts::REMOVE.get(lang)).clicked() {
+            company.logo = None;
+        }
+    });
+    (first, choose)
+}
+
+fn offer_fields(ui: &mut Ui, offer: &mut Offer, faults: &[String], lang: Lang) -> egui::Response {
+    if !faults.is_empty() {
+        let warning = theme::palette(ui).warning;
+        ui.label(RichText::new(texts::FAULTS.get(lang)).color(warning));
+        for fault in faults {
+            ui.add(egui::Label::new(RichText::new(fault).small().color(warning)).truncate());
+        }
+        ui.add_space(4.0);
+    }
+    let valid_until = offer.valid_until.get_or_insert_default();
+    let first = ui.columns(3, |columns| {
+        let first = widgets::input(&mut columns[0], texts::OFFER_NUMBER.get(lang), "", &mut offer.number);
+        widgets::input(&mut columns[1], texts::DATE.get(lang), "", &mut offer.date);
+        widgets::input(&mut columns[2], texts::VALID_UNTIL.get(lang), "", valid_until);
+        first
+    });
+    widgets::area(ui, texts::CLIENT.get(lang), 4, &mut offer.client);
+    widgets::area(ui, texts::INTRO.get(lang), 4, &mut offer.intro);
+    widgets::area(ui, texts::CLOSING.get(lang), 3, &mut offer.closing);
+    ui.add_space(4.0);
+    ui.checkbox(&mut offer.long_texts, texts::WITH_LONG_TEXTS.get(lang));
+    first
 }
 
 impl Insertion {

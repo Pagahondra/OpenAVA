@@ -40,6 +40,19 @@ fn all_views() {
     window.get_by_label("Betonstahl B500B").click();
     window.run();
     picture(&mut window, "5-catalogue");
+    press(&mut window, "Leistungsverzeichnis");
+    press(&mut window, "Angebot …");
+    write(&mut window, "Firmenname", "Musterbau GmbH");
+    write(&mut window, "Anschrift", "Beispielweg 1\n12345 Musterstadt");
+    picture(&mut window, "10-company");
+    press(&mut window, "Speichern");
+    write(
+        &mut window,
+        "Empfänger, wie auf dem Umschlag",
+        "Bauherrengemeinschaft Beispiel\nMusterallee 12\n54321 Beispielhausen",
+    );
+    picture(&mut window, "11-offer");
+    press(&mut window, "Abbrechen");
     window.ctx.set_theme(Theme::Dark);
     press(&mut window, "Leistungsverzeichnis");
     picture(&mut window, "6-dark");

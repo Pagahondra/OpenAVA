@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::thread;
 
+use openava_core::i18n::Lang;
 use openava_core::model::{NewBoq, NewItem, SectionKind};
 use openava_core::{Error, Store};
 
@@ -33,6 +34,28 @@ fn data_survives_reopening() {
     let folder = Folder::new("reopen");
     let project = Store::open(&folder.file()).unwrap().create_project("Größe & Maß", "").unwrap();
     assert_eq!(Store::open(&folder.file()).unwrap().projects().unwrap(), [project]);
+}
+
+/// A file from every earlier version is brought up to date and keeps its contents.
+#[test]
+fn older_files_are_upgraded() {
+    let folder = Folder::new("older");
+    let old = rusqlite::Connection::open(folder.file()).unwrap();
+    old.execute_batch(include_str!("../migrations/0001_initial.sql")).unwrap();
+    old.execute_batch(
+        "PRAGMA user_version = 1; PRAGMA application_id = 0x4F415641;
+         INSERT INTO projects (name) VALUES ('Musterhaus');
+         INSERT INTO boqs (project_id, name, title) VALUES (1, 'LV 01', 'Rohbau');",
+    )
+    .unwrap();
+    drop(old);
+    let mut store = Store::open(&folder.file()).unwrap();
+    let project = store.projects().unwrap().remove(0);
+    assert_eq!(project.name, "Musterhaus");
+    let boq = store.boqs(project.id).unwrap().remove(0).id;
+    let offer = store.offer(boq, Lang::De).unwrap();
+    store.save_offer(boq, &offer).unwrap();
+    assert_eq!(Store::open(&folder.file()).unwrap().offer(boq, Lang::De).unwrap(), offer);
 }
 
 #[test]

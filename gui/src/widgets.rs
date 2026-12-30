@@ -35,6 +35,13 @@ pub fn input(ui: &mut Ui, label: &str, hint: &str, text: &mut String) -> Respons
     ui.add(edit).labelled_by(caption.id)
 }
 
+/// A field for several lines with its caption.
+pub fn area(ui: &mut Ui, label: &str, rows: usize, text: &mut String) -> Response {
+    let caption = caption(ui, label);
+    let edit = TextEdit::multiline(text).desired_rows(rows).desired_width(f32::INFINITY);
+    ui.add(edit).labelled_by(caption.id)
+}
+
 pub fn muted(ui: &Ui, text: &str) -> RichText {
     RichText::new(text).small().color(theme::palette(ui).muted)
 }

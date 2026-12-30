@@ -6,6 +6,7 @@ mod boq_view;
 mod catalog_view;
 mod dialogs;
 mod fields;
+mod files;
 mod texts;
 mod theme;
 mod widgets;
@@ -17,6 +18,7 @@ use openava_core::Store;
 use openava_core::i18n::Lang;
 
 pub use app::App;
+pub use files::{Chooser, Request};
 
 /// Opens the window and returns when it is closed.
 pub fn run(path: &Path) -> eframe::Result {
