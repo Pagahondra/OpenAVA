@@ -1,0 +1,45 @@
+name: Bug report / Fehler melden
+description: Something in OpenAVA does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: English or German, both are fine. Deutsch oder Englisch, beides ist in Ordnung.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I attach no real tenders, offers or client data. Everything here can be read by others. / Ich hänge keine echten Ausschreibungen, Angebote oder Kundendaten an.
+          required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: One step to a line, with invented texts and prices.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Desktop application
+        - MCP server
+        - GAEB import or export
+        - PDF
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and operating system
+    validations:
+      required: true

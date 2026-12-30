@@ -15,7 +15,26 @@ before changing anything; it holds the architecture and the decisions.
 - Do not guess GAEB elements. Check them against the official XSD from gaeb.de.
 - Do not copy code or data from AGPL projects such as OpenConstructionERP.
 - Released migrations in `core/migrations/` are immutable; add a new file instead.
-- Never commit databases, real tender documents or the GAEB schemas.
+
+## Private data: the rule above all others
+
+Tenders, offers, client names, addresses and prices from real projects must never
+reach GitHub. Read [docs/REPOSITORY.md](docs/REPOSITORY.md#private-data).
+
+- Real documents stay outside this folder. Never copy them in, not even temporarily.
+- Never repeat their contents in code, tests, docs, commit messages, branch names,
+  issues, pull requests or comments. The hooks do not see text sent through `gh`.
+- Invent test data from scratch. Do not anonymise real data.
+- Before working with a real document, add its names to
+  `~/.config/openava/private-terms.txt`.
+- Never use `--no-verify` or `git add -f`, and never weaken the check to get something
+  through. Entries in `.github/allowed-files.txt` need the maintainer's approval.
+- When in doubt, stop and ask.
+
+## Branches
+
+`main` only changes through merged pull requests: branch, push, open a pull request,
+wait for green CI, merge with a merge commit.
 
 ## Before committing
 

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$(git symbolic-ref --quiet --short HEAD || true)" = main ]; then
+    echo "main only changes through merged pull requests. Create a branch: git switch -c <name>" >&2
+    exit 1
+fi
+exec "$(git rev-parse --show-toplevel)/scripts/check-private-data.sh" staged
