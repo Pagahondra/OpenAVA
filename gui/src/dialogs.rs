@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Button, ComboBox, Context, Id, Key, Layout, Modal, RichText, ScrollArea, Ui};
 use openava_core::check::Severity;
+use openava_core::gaeb::Tender;
 use openava_core::i18n::{Lang, Text};
 use openava_core::model::{
     Boq, BoqId, CatalogEntry, CatalogEntryId, CatalogPrice, CatalogPriceId, CatalogText, Company, ItemId, ItemNode,
@@ -62,6 +63,12 @@ pub enum Dialog {
         offer: Offer,
         /// What the check says against sending it.
         faults: Vec<String>,
+    },
+    Import {
+        tender: Box<Tender>,
+        projects: Vec<(ProjectId, String)>,
+        /// Where to put it; a new project if none.
+        project: Option<ProjectId>,
     },
     Delete {
         target: Target,
@@ -192,8 +199,13 @@ impl Dialog {
         Ok(Self::Offer { boq, offer, faults })
     }
 
+    pub fn import(tender: Tender, projects: Vec<(ProjectId, String)>) -> Self {
+        Self::Import { tender: Box::new(tender), projects, project: None }
+    }
+
     fn title(&self) -> Text {
         match self {
+            Self::Import { .. } => texts::IMPORT,
             Self::Company { .. } => texts::COMPANY_TITLE,
             Self::Offer { .. } => texts::OFFER,
             Self::Project { id: None, .. } => texts::NEW_PROJECT,
@@ -214,6 +226,7 @@ impl Dialog {
             Self::Project { id: Some(_), .. } | Self::Boq { id: Ok(_), .. } | Self::SaveToCatalog { .. } => texts::SAVE,
             Self::Project { .. } | Self::Boq { .. } | Self::Entry { .. } | Self::Price { .. } => texts::CREATE,
             Self::FromCatalog(_) => texts::INSERT,
+            Self::Import { .. } => texts::IMPORT_VERB,
             Self::Company { .. } => texts::SAVE,
             Self::Offer { .. } => texts::SAVE_PDF,
             Self::Delete { .. } => texts::DELETE,
@@ -273,7 +286,7 @@ impl OpenDialog {
     }
 
     pub fn show(&mut self, ctx: &Context, store: &Store, lang: Lang) -> Answer {
-        let wide = matches!(self.dialog, Dialog::FromCatalog(_) | Dialog::Offer { .. });
+        let wide = matches!(self.dialog, Dialog::FromCatalog(_) | Dialog::Offer { .. } | Dialog::Import { .. });
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(20);
         // Decided before drawing: a click on the way out closes the list, not the dialog.
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -385,6 +398,10 @@ impl OpenDialog {
                 Some(first)
             }
             Dialog::Offer { offer, faults, .. } => Some(offer_fields(ui, offer, faults, lang)),
+            Dialog::Import { tender, projects, project } => {
+                import_fields(ui, tender, projects, project, lang);
+                None
+            }
             Dialog::SaveToCatalog { trade, .. } => Some(widgets::input(ui, texts::TRADE.get(lang), "", trade)),
             Dialog::Delete { name, consequence, .. } => {
                 ui.label(RichText::new(&*name).strong());
@@ -462,6 +479,7 @@ impl OpenDialog {
                     done.pdf = Some((name, offer_pdf(store, *boq, OFFER_LANG)?));
                 }
             }
+            Dialog::Import { tender, project, .. } => done.boq = Some(store.import_tender(*project, tender)?.id),
             Dialog::FromCatalog(insertion) => done.item = insertion.insert(store, lang)?,
             Dialog::Delete { target, .. } => match *target {
                 Target::Project(id) => store.delete_project(id)?,
@@ -493,6 +511,58 @@ fn company_fields(ui: &mut Ui, company: &mut Company, lang: Lang) -> (egui::Resp
         }
     });
     (first, choose)
+}
+
+/// Shows what was read, before anything is stored.
+fn import_fields(
+    ui: &mut Ui,
+    tender: &Tender,
+    projects: &[(ProjectId, String)],
+    project: &mut Option<ProjectId>,
+    lang: Lang,
+) {
+    ui.label(RichText::new(format!("{}  {}", tender.name, tender.title)).strong());
+    ui.add_space(4.0);
+    let info = &tender.info;
+    let opening = widgets::opening(info, lang).unwrap_or_default();
+    let facts = [
+        (texts::CLIENT_OF_TENDER, info.client.replace('\n', ", ")),
+        (texts::AWARD_NUMBER, info.award_number.clone()),
+        (texts::OPENING, opening),
+        (texts::POSITIONS, tender.positions().to_string()),
+    ];
+    for (name, value) in facts.iter().filter(|(_, value)| !value.is_empty()) {
+        widgets::caption(ui, name.get(lang));
+        ui.label(value);
+    }
+    ui.add_space(6.0);
+
+    let caption = widgets::caption(ui, texts::INTO_PROJECT.get(lang));
+    let new = format!("{} {}", texts::INTO_NEW.get(lang), tender.project);
+    let shown = projects.iter().find(|(id, _)| Some(*id) == *project).map_or(&new, |(_, name)| name);
+    let combo = ComboBox::from_id_salt("project").width(ui.available_width()).truncate().selected_text(shown);
+    let combo = combo.show_ui(ui, |ui| {
+        ui.selectable_value(project, None, &new);
+        for (id, name) in projects {
+            ui.push_id(id, |ui| ui.selectable_value(project, Some(*id), name));
+        }
+    });
+    combo.response.labelled_by(caption.id);
+
+    if !tender.notices.is_empty() {
+        let palette = theme::palette(ui);
+        ui.add_space(8.0);
+        ui.label(RichText::new(texts::NOTICES.get(lang)).color(palette.warning));
+        let height = ui.text_style_height(&egui::TextStyle::Small);
+        let area = ScrollArea::vertical().id_salt("notices").max_height(130.0).auto_shrink([false, true]);
+        area.show_rows(ui, height, tender.notices.len(), |ui, range| {
+            for notice in &tender.notices[range] {
+                let color = if notice.code.is_warning() { palette.warning } else { palette.muted };
+                let text = format!("{}  {}", notice.oz, notice.message(lang));
+                ui.add(egui::Label::new(RichText::new(text.trim_start()).small().color(color)).truncate());
+            }
+        });
+    }
 }
 
 fn offer_fields(ui: &mut Ui, offer: &mut Offer, faults: &[String], lang: Lang) -> egui::Response {

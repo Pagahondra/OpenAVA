@@ -5,20 +5,24 @@ use std::collections::HashMap;
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::tender::{section_unlocked, unlocked};
 use super::{Store, affected, found, or_taken};
 use crate::error::{Entity, Error, Field, Problem, Result};
 use crate::model::{
-    Alternatives, Boq, BoqId, BoqTree, Item, ItemId, ItemKind, ItemNode, ItemPatch, NewBoq, NewItem, OzLayout, Project,
-    ProjectId, Section, SectionId, SectionKind, SectionNode,
+    Alternatives, Boq, BoqId, BoqTree, Item, ItemId, ItemKind, ItemNode, ItemPatch, NewBoq, NewItem, Note, OzLayout,
+    Project, ProjectId, Section, SectionId, SectionKind, SectionNode, TenderInfo,
 };
 use crate::number::Money;
 use crate::{numbering, text};
 
-const BOQ_COLUMNS: &str = "id, guid, project_id, name, title, level_digits, item_digits, vat_basis_points";
-const SECTION_COLUMNS: &str = "id, guid, parent_id, kind, number, title";
+const BOQ_COLUMNS: &str = "id, guid, project_id, name, title, level_digits, item_digits, vat_basis_points, \
+     tenders.boq_id, award_number, client, opening, opening_time, price_decimals";
+const BOQS: &str = "boqs LEFT JOIN tenders ON tenders.boq_id = boqs.id";
+const SECTION_COLUMNS: &str = "id, guid, parent_id, kind, number, title, rank, implied";
 const ITEM_COLUMNS: &str = "items.id, items.guid, items.section_id, items.number, items.short_text, items.long_text, \
      items.quantity_milli, items.unit, items.unit_price_milli, items.cost_group, items.catalog_entry_id, \
-     items.catalog_price_milli, items.kind, items.alternative_group, items.alternative_serial";
+     items.catalog_price_milli, items.kind, items.alternative_group, items.alternative_serial, \
+     items.rank, items.quantity_open";
 
 /// GAEB allows no larger group and serial numbers.
 const MAX_GROUP: u16 = 999;
@@ -81,7 +85,7 @@ impl Store {
     }
 
     pub fn boqs(&self, project_id: ProjectId) -> Result<Vec<Boq>> {
-        let sql = format!("SELECT {BOQ_COLUMNS} FROM boqs WHERE project_id = ?1 ORDER BY fold(name), id");
+        let sql = format!("SELECT {BOQ_COLUMNS} FROM {BOQS} WHERE project_id = ?1 ORDER BY fold(name), id");
         let mut query = self.conn.prepare(&sql)?;
         let rows = query.query_map([project_id], read_boq)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -118,6 +122,7 @@ impl Store {
         let title = text::section_title(title)?;
         self.write(|tx| {
             let layout = boq(tx, boq_id)?.layout;
+            unlocked(tx, boq_id)?;
             if let Some(parent) = parent {
                 if kind == SectionKind::Lot {
                     return Err(Error::LotNotOnTopLevel);
@@ -166,6 +171,7 @@ impl Store {
     pub fn rename_section(&mut self, id: SectionId, title: &str) -> Result<Section> {
         let title = text::section_title(title)?;
         self.write(|tx| {
+            section_unlocked(tx, id)?;
             let rows = tx.execute("UPDATE sections SET title = ?2 WHERE id = ?1", params![id, title])?;
             affected(rows, Entity::Section)?;
             section(tx, id)
@@ -174,7 +180,10 @@ impl Store {
 
     /// Deletes the title with everything in it.
     pub fn delete_section(&mut self, id: SectionId) -> Result<()> {
-        affected(self.conn.execute("DELETE FROM sections WHERE id = ?1", [id])?, Entity::Section)
+        self.write(|tx| {
+            section_unlocked(tx, id)?;
+            affected(tx.execute("DELETE FROM sections WHERE id = ?1", [id])?, Entity::Section)
+        })
     }
 
     pub fn add_item(&mut self, section_id: SectionId, new: &NewItem) -> Result<Item> {
@@ -187,7 +196,8 @@ impl Store {
 
     pub fn update_item(&mut self, id: ItemId, patch: &ItemPatch) -> Result<Item> {
         self.write(|tx| {
-            let mut changed = item(tx, id)?;
+            let stored = item(tx, id)?;
+            let mut changed = stored.clone();
             if let Some(number) = &patch.number {
                 changed.number = numbering::normalize(number, layout_of(tx, changed.section_id)?.item_digits)?;
             }
@@ -207,6 +217,18 @@ impl Store {
             if let Some(kind) = patch.kind.filter(|&kind| kind != changed.kind) {
                 changed.alternatives = alternatives_after(tx, &changed, kind)?;
                 changed.kind = kind;
+            }
+
+            if let Some(tender) = tender_of(tx, stored.section_id)? {
+                // Price and cost group are the bidder's own, and the quantity if it was left open.
+                let quantity = if stored.quantity_open { changed.quantity } else { stored.quantity };
+                let (unit_price, cost_group) = (changed.unit_price, changed.cost_group);
+                if changed != (Item { quantity, unit_price, cost_group, ..stored }) {
+                    return Err(Error::Locked);
+                }
+                if tender.price_decimals < 3 && unit_price.is_some_and(|price| price.raw() % 10 != 0) {
+                    return Err(Error::Invalid(Field::UnitPrice, Problem::TooManyDecimals(tender.price_decimals)));
+                }
             }
 
             let updated = tx.execute(
@@ -260,7 +282,10 @@ impl Store {
     }
 
     pub fn delete_item(&mut self, id: ItemId) -> Result<()> {
-        affected(self.conn.execute("DELETE FROM items WHERE id = ?1", [id])?, Entity::Item)
+        self.write(|tx| {
+            section_unlocked(tx, item(tx, id)?.section_id)?;
+            affected(tx.execute("DELETE FROM items WHERE id = ?1", [id])?, Entity::Item)
+        })
     }
 
     /// Reads a whole LV, as it was at one moment.
@@ -271,7 +296,7 @@ impl Store {
         let mut items: HashMap<SectionId, Vec<Item>> = HashMap::new();
         let sql = format!(
             "SELECT {ITEM_COLUMNS} FROM items JOIN sections ON sections.id = items.section_id
-             WHERE sections.boq_id = ?1 ORDER BY items.number"
+             WHERE sections.boq_id = ?1 ORDER BY items.rank, items.number"
         );
         for item in tx.prepare(&sql)?.query_map([id], read_item)? {
             let item = item?;
@@ -279,38 +304,55 @@ impl Store {
         }
 
         let mut sections: HashMap<Option<SectionId>, Vec<Section>> = HashMap::new();
-        let sql = format!("SELECT {SECTION_COLUMNS} FROM sections WHERE boq_id = ?1 ORDER BY number");
+        let sql = format!("SELECT {SECTION_COLUMNS} FROM sections WHERE boq_id = ?1 ORDER BY rank, number");
         for section in tx.prepare(&sql)?.query_map([id], read_section)? {
             let section = section?;
             sections.entry(section.parent_id).or_default().push(section);
         }
 
-        Ok(BoqTree { boq, sections: build(None, "", &mut sections, &mut items) })
+        let mut notes: HashMap<Option<SectionId>, Vec<Note>> = HashMap::new();
+        let sql = "SELECT id, title, text, rank, section_id FROM notes WHERE boq_id = ?1 ORDER BY rank";
+        for row in tx.prepare(sql)?.query_map([id], |row| {
+            let note = Note { id: row.get(0)?, title: row.get(1)?, text: row.get(2)?, rank: row.get(3)? };
+            Ok((row.get(4)?, note))
+        })? {
+            let (section, note) = row?;
+            notes.entry(section).or_default().push(note);
+        }
+
+        let mut parts = Parts { sections, items, notes };
+        Ok(BoqTree { boq, notes: parts.notes.remove(&None).unwrap_or_default(), sections: parts.build(None, "") })
     }
 }
 
-fn build(
-    parent: Option<SectionId>,
-    prefix: &str,
-    sections: &mut HashMap<Option<SectionId>, Vec<Section>>,
-    items: &mut HashMap<SectionId, Vec<Item>>,
-) -> Vec<SectionNode> {
-    let own = sections.remove(&parent).unwrap_or_default();
-    own.into_iter()
-        .map(|section| {
-            let oz = format!("{prefix}{}", section.number);
-            let below = format!("{oz}.");
-            let children = build(Some(section.id), &below, sections, items);
-            let items = items.remove(&section.id).unwrap_or_default();
-            let items =
-                items.into_iter().map(|item| ItemNode { oz: format!("{below}{}", item.number), item }).collect();
-            SectionNode { section, oz, children, items }
-        })
-        .collect()
+/// The rows of an LV, each below its parent.
+struct Parts {
+    sections: HashMap<Option<SectionId>, Vec<Section>>,
+    items: HashMap<SectionId, Vec<Item>>,
+    notes: HashMap<Option<SectionId>, Vec<Note>>,
+}
+
+impl Parts {
+    fn build(&mut self, parent: Option<SectionId>, prefix: &str) -> Vec<SectionNode> {
+        let own = self.sections.remove(&parent).unwrap_or_default();
+        own.into_iter()
+            .map(|section| {
+                let oz = if section.implied { String::new() } else { format!("{prefix}{}", section.number) };
+                let below = if section.implied { String::new() } else { format!("{oz}.") };
+                let children = self.build(Some(section.id), &below);
+                let items = self.items.remove(&section.id).unwrap_or_default();
+                let items =
+                    items.into_iter().map(|item| ItemNode { oz: format!("{below}{}", item.number), item }).collect();
+                let notes = self.notes.remove(&Some(section.id)).unwrap_or_default();
+                SectionNode { section, oz, children, items, notes }
+            })
+            .collect()
+    }
 }
 
 /// Adds a position within a running transaction.
 pub(super) fn insert_item(conn: &Connection, section_id: SectionId, new: &NewItem) -> Result<Item> {
+    section_unlocked(conn, section_id)?;
     let short_text = text::short_text(&new.short_text)?;
     let long_text = text::long_text(&new.long_text)?;
     let unit = text::unit(&new.unit)?;
@@ -397,18 +439,24 @@ fn check_total(item: &Item) -> Result<()> {
     }
 }
 
-fn project(conn: &Connection, id: ProjectId) -> Result<Project> {
+pub(super) fn project(conn: &Connection, id: ProjectId) -> Result<Project> {
     let sql = "SELECT id, guid, name, description FROM projects WHERE id = ?1";
     found(conn.query_row(sql, [id], read_project), Entity::Project)
 }
 
-fn boq(conn: &Connection, id: BoqId) -> Result<Boq> {
-    found(conn.query_row(&format!("SELECT {BOQ_COLUMNS} FROM boqs WHERE id = ?1"), [id], read_boq), Entity::Boq)
+pub(super) fn boq(conn: &Connection, id: BoqId) -> Result<Boq> {
+    found(conn.query_row(&format!("SELECT {BOQ_COLUMNS} FROM {BOQS} WHERE id = ?1"), [id], read_boq), Entity::Boq)
 }
 
 fn section(conn: &Connection, id: SectionId) -> Result<Section> {
     let sql = format!("SELECT {SECTION_COLUMNS} FROM sections WHERE id = ?1");
     found(conn.query_row(&sql, [id], read_section), Entity::Section)
+}
+
+/// What the client of the LV asks for, if there is one.
+fn tender_of(conn: &Connection, section_id: SectionId) -> Result<Option<TenderInfo>> {
+    let id = conn.query_row("SELECT boq_id FROM sections WHERE id = ?1", [section_id], |row| row.get(0))?;
+    Ok(boq(conn, id)?.tender)
 }
 
 fn layout_of(conn: &Connection, section_id: SectionId) -> Result<OzLayout> {
@@ -459,6 +507,16 @@ fn read_boq(row: &Row<'_>) -> rusqlite::Result<Boq> {
         title: row.get(4)?,
         layout: OzLayout { level_digits: digits(row, 5)?, item_digits: digits(row, 6)? },
         vat_basis_points: row.get(7)?,
+        tender: match row.get::<_, Option<BoqId>>(8)? {
+            Some(_) => Some(TenderInfo {
+                award_number: row.get(9)?,
+                client: row.get(10)?,
+                opening: row.get(11)?,
+                opening_time: row.get(12)?,
+                price_decimals: row.get(13)?,
+            }),
+            None => None,
+        },
     })
 }
 
@@ -470,6 +528,8 @@ fn read_section(row: &Row<'_>) -> rusqlite::Result<Section> {
         kind: row.get(3)?,
         number: row.get(4)?,
         title: row.get(5)?,
+        rank: row.get(6)?,
+        implied: row.get(7)?,
     })
 }
 
@@ -492,6 +552,8 @@ fn read_item(row: &Row<'_>) -> rusqlite::Result<Item> {
             (Some(group), Some(serial)) => Some(Alternatives { group, serial }),
             _ => None,
         },
+        rank: row.get(15)?,
+        quantity_open: row.get(16)?,
     })
 }
 

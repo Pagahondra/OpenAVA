@@ -3,11 +3,6 @@
 
 mod common;
 
-use std::cell::RefCell;
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::mpsc::channel;
-
 use common::*;
 use eframe::App as _;
 use eframe::egui::{Key, Modifiers, accesskit::Role};
@@ -351,24 +346,6 @@ fn picking_by_keyboard_does_not_confirm() {
     assert_eq!(value(&w, "Menge 01.0030"), "3,000");
 }
 
-/// Answers the file dialog with this path, and notes what was asked.
-fn choose(window: &mut Window, path: Option<PathBuf>) -> Rc<RefCell<Vec<Request>>> {
-    let asked = Rc::new(RefCell::new(Vec::new()));
-    let notes = asked.clone();
-    window.state_mut().set_chooser(Box::new(move |request, _, _| {
-        notes.borrow_mut().push(request.clone());
-        let (sender, receiver) = channel();
-        sender.send(path.clone()).unwrap();
-        receiver
-    }));
-    asked
-}
-
-/// A name in the folder for temporary files that no other test uses.
-fn temporary(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("openava-{}-{name}", std::process::id()))
-}
-
 #[test]
 fn from_the_company_to_the_pdf() {
     let mut w = window(small());
@@ -497,4 +474,74 @@ fn an_alternative_leaves_the_sum() {
     w.run();
     choose_kind(&mut w, "Normalposition", "Alternativposition");
     w.get_by_label("Zu dieser Position gibt es Alternativen; sie kann nicht selbst eine sein");
+}
+
+#[test]
+fn a_tender_is_imported_and_priced() {
+    let mut w = window(small());
+    open_tender(&mut w, "tender.x83", tender::TENDER);
+    for shown in ["Rohbau  Rohbauarbeiten Schule", "M-2027-04", "15.02.2027, 10:30 Uhr", "5", "Bitte beachten:"] {
+        w.get_by_label(shown);
+    }
+    assert_eq!(w.state().store().projects().unwrap().len(), 1, "nothing is stored before it is confirmed");
+    press(&mut w, "Einlesen");
+    let projects = w.state().store().projects().unwrap();
+    let project = projects.iter().find(|project| project.name == "Musterschule").unwrap().id;
+    let boq = w.state().store().boqs(project).unwrap()[0].id;
+
+    // There is nothing to change but what the client left open.
+    assert!(w.query_by_role_and_label(Role::Button, "+ Titel").is_none());
+    assert!(w.query_by_label("Kurztext 01.01.0010").is_none() && w.query_by_label("Menge 01.01.0010").is_none());
+    w.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    w.run();
+    enter(&mut w, "EP € 01.01.0010", "100");
+    // Enter goes on to the next price, past the client's note.
+    w.get_by(|n| n.role() == Role::TextInput && n.is_focused()).type_text("90,125");
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    w.get_by_label("Einheitspreis: höchstens 2 Nachkommastellen erlaubt");
+    enter(&mut w, "EP € 01.01.0010.A", "90");
+    assert_eq!(value(&w, "Menge 01.01.0030"), "", "the client leaves it open");
+    enter(&mut w, "Menge 01.01.0030", "3");
+    w.get_by_label("01.01.0010").click();
+    w.run();
+    enter(&mut w, "Bieterangabe 1: Fabrikat der Schalung", "Musterschalung");
+    w.get_by_label("Vorbemerkungen").click();
+    w.run();
+    w.get_by(|n| {
+        n.role() == Role::MultilineTextInput && n.value().as_deref() == Some("Alle Maße sind am Bau zu prüfen.")
+    });
+
+    let store = w.state().store();
+    let tree = store.boq_tree(boq).unwrap();
+    // 125,5 × 100,00; the alternative does not count
+    assert_eq!(tree.sums().net.to_de(), "12.550,00");
+    let items = tree.items();
+    assert_eq!(items[3].item.quantity, quantity("3"));
+    assert_eq!(store.bidder_texts(boq).unwrap()[&items[0].item.id][0].value, "Musterschalung");
+}
+
+#[test]
+fn a_tender_goes_into_an_existing_project_or_nowhere() {
+    let mut w = window(small());
+    open_tender(&mut w, "existing.x83", tender::TENDER);
+    press(&mut w, "Abbrechen");
+    assert_eq!(w.state().store().projects().unwrap().len(), 1);
+
+    open_tender(&mut w, "existing.x83", tender::TENDER);
+    w.get_by(|n| n.role() == Role::ComboBox && n.value().as_deref() == Some("Neues Projekt: Musterschule")).click();
+    w.run();
+    press(&mut w, "Musterhaus");
+    press(&mut w, "Einlesen");
+    let store = w.state().store();
+    let project = store.projects().unwrap().remove(0).id;
+    assert_eq!(store.boqs(project).unwrap().len(), 2);
+
+    // What is no tender is refused with a reason.
+    open_tender(&mut w, "offer.x84", &tender::TENDER.replace("<DP>83</DP>", "<DP>84</DP>"));
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Nur Ausschreibungen (X81 bis X83)")));
+    choose(&mut w, Some(temporary("not there")));
+    press(&mut w, "Ausschreibung einlesen …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Datei konnte nicht gelesen werden:")));
 }

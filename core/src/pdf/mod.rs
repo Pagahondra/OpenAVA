@@ -25,7 +25,15 @@ pub fn offer_pdf(store: &Store, id: BoqId, lang: Lang) -> Result<Vec<u8>> {
     }
     let offer = store.offer(id, lang)?;
     let logo = company.logo.as_deref().map(picture).transpose()?;
-    let content = offer::Content { tree: &tree, project: &project, company: &company, offer: &offer, lang };
+    let bidder_texts = store.bidder_texts(id)?;
+    let content = offer::Content {
+        tree: &tree,
+        bidder_texts: &bidder_texts,
+        project: &project,
+        company: &company,
+        offer: &offer,
+        lang,
+    };
     let (pages, mut fonts) = offer::lay_out(&content, logo.as_ref().map(krilla::image::Image::size))?;
     write::write(&pages, &mut fonts, logo, &content)
 }

@@ -3,8 +3,15 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 mod overlap;
+/// The same invented tenders as in the tests of the core.
+#[path = "../../../core/tests/tender/mod.rs"]
+pub mod tender;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::channel;
 
 use eframe::egui::{Key, Modifiers, accesskit::Role, vec2};
 use egui_kittest::Harness;
@@ -12,7 +19,7 @@ use egui_kittest::kittest::Queryable;
 use openava_core::din276::CostGroup;
 use openava_core::model::*;
 use openava_core::{Quantity, Store, UnitPrice};
-use openava_gui::App;
+use openava_gui::{App, Request};
 
 #[allow(unused_imports)]
 pub use overlap::overlaps;
@@ -64,6 +71,57 @@ pub fn value(window: &Window, label: &str) -> String {
 
 fn is_field(node: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
     matches!(node.role(), Role::TextInput | Role::MultilineTextInput)
+}
+
+/// Answers the file dialog with this path, and notes what was asked.
+pub fn choose(window: &mut Window, path: Option<PathBuf>) -> Rc<RefCell<Vec<Request>>> {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let notes = asked.clone();
+    window.state_mut().set_chooser(Box::new(move |request, _, _| {
+        notes.borrow_mut().push(request.clone());
+        let (sender, receiver) = channel();
+        sender.send(path.clone()).unwrap();
+        receiver
+    }));
+    asked
+}
+
+/// A name in the folder for temporary files that no other test uses.
+pub fn temporary(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("openava-{}-{name}", std::process::id()))
+}
+
+/// Opens the dialog for importing this file.
+pub fn open_tender(window: &mut Window, name: &str, xml: &str) {
+    let path = temporary(name);
+    std::fs::write(&path, xml).unwrap();
+    choose(window, Some(path.clone()));
+    press(window, "Ausschreibung einlesen …");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The tender with texts as long as a file may bring them, and a notice for every position.
+pub fn crowded_tender() -> String {
+    let long = "Außenwandbekleidungen und Innenwandanstriche, ".repeat(12);
+    let items: String = (1..60).map(|n| tender::item(&format!("{n:04}"), "99999999.999", &long)).collect();
+    let more = format!(
+        r#"<BoQCtgy ID="X" RNoPart="04"><LblTx><span>{long}</span></LblTx><BoQBody><Itemlist>{}</Itemlist></BoQBody></BoQCtgy>"#,
+        items.replace("<QU>m</QU>", "<QU>Kubikmeter</QU>")
+    );
+    let mut xml = tender::TENDER.to_owned();
+    for (short, long) in [
+        ("Musterschule", long.as_str()),
+        ("Hochbauamt", &long),
+        ("M-2027-04", &long),
+        ("Rohbauarbeiten Schule", &long),
+        ("Fabrikat der Schalung", &long),
+        ("Vorbemerkungen", &long),
+        ("Alle Maße sind am Bau zu prüfen.", &long),
+        ("C25/30, 25 cm", &long),
+    ] {
+        xml = xml.replace(short, long);
+    }
+    xml.replacen(r#"<BoQCtgy ID="C1""#, &format!(r#"{more}<BoQCtgy ID="C1""#), 1)
 }
 
 pub fn price(text: &str) -> UnitPrice {

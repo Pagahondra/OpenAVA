@@ -4,6 +4,7 @@ pub mod check;
 mod date;
 pub mod din276;
 mod error;
+pub mod gaeb;
 pub mod i18n;
 mod location;
 pub mod model;

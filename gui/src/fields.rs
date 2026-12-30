@@ -14,6 +14,8 @@ use crate::theme;
 pub enum Field {
     SectionTitle(SectionId),
     Item(ItemId, ItemField),
+    /// A gap in the text of a client's position, by its number.
+    BidderText(ItemId, u32),
     Entry(CatalogEntryId, EntryField),
 }
 

@@ -63,6 +63,30 @@ fn lv() {
 }
 
 #[test]
+fn tenders() {
+    for (name, xml) in [("tender", tender::TENDER.to_owned()), ("crowded tender", crowded_tender())] {
+        let mut w = window(small());
+        open_tender(&mut w, &format!("{name}.x83"), &xml);
+        look(&mut w, &format!("{name}: import"));
+        press(&mut w, "Einlesen");
+        look(&mut w, name);
+        // The first row is the client's note.
+        let note = |n: &egui_kittest::kittest::AccessKitNode<'_>| {
+            n.role() == Role::Label && n.value().is_some_and(|v| v == "Vertragsbedingungen")
+        };
+        w.get_by(note).click();
+        w.run();
+        look(&mut w, &format!("{name}: note"));
+        let item = if name == "tender" { "01.01.0010" } else { "04.0001" };
+        first_row(&mut w, item);
+        look(&mut w, &format!("{name}: position"));
+        w.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.starts_with("Prüfung"))).click();
+        w.run();
+        look(&mut w, &format!("{name}: findings"));
+    }
+}
+
+#[test]
 fn catalogue() {
     let mut w = window(crowded());
     press(&mut w, "Katalog");

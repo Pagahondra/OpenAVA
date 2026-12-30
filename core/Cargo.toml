@@ -9,6 +9,9 @@ license.workspace = true
 [dependencies]
 # SQLite is C, compiled in; the one exception to "pure Rust" (docs/ARCHITECTURE.md).
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
+# Reads GAEB files. Refuses DTDs and limits the size of the tree.
+roxmltree = "0.21.3"
+encoding_rs = "0.8.42"
 # Writes the PDF. `raster-images` is for the logo.
 krilla = "0.8.2"
 # The same version as in krilla, so that measured and drawn widths agree.

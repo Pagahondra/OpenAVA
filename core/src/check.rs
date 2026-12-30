@@ -3,8 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
+use crate::gaeb::{Notice, NoticeCode};
 use crate::i18n::{Lang, Text};
-use crate::model::{BoqId, BoqTree, ItemId, ItemKind, ItemNode, SectionNode};
+use crate::model::{BidderText, BoqId, ItemId, ItemKind, ItemNode, SectionNode};
 use crate::number::{Quantity, UnitPrice};
 use crate::placeholder;
 use crate::store::Store;
@@ -30,6 +31,10 @@ pub enum Code {
     PlaceholderOpen,
     CatalogPriceChanged,
     BaseMissing,
+    QuantityOpen,
+    BidderTextMissing,
+    /// What a client's file contains but OpenAVA shows differently or not at all.
+    Tender(NoticeCode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +51,8 @@ pub struct Finding {
 pub enum Detail {
     Placeholder(String),
     Price(UnitPrice),
+    /// Something the message ends with.
+    Text(String),
 }
 
 impl Code {
@@ -63,6 +70,9 @@ impl Code {
             Self::PlaceholderOpen => "placeholder_open",
             Self::CatalogPriceChanged => "catalog_price_changed",
             Self::BaseMissing => "base_missing",
+            Self::QuantityOpen => "quantity_open",
+            Self::BidderTextMissing => "bidder_text_missing",
+            Self::Tender(code) => code.id(),
         }
     }
 
@@ -72,7 +82,10 @@ impl Code {
             Self::EmptySection | Self::QuantityMissing | Self::PriceMissing | Self::PriceZero | Self::BaseMissing => {
                 Severity::Warning
             }
-            Self::LongTextMissing | Self::CatalogPriceChanged => Severity::Hint,
+            // The offer would be incomplete and might be excluded.
+            Self::QuantityOpen | Self::BidderTextMissing => Severity::Error,
+            Self::Tender(code) if code.is_warning() => Severity::Warning,
+            Self::LongTextMissing | Self::CatalogPriceChanged | Self::Tender(_) => Severity::Hint,
         }
     }
 
@@ -91,6 +104,11 @@ impl Code {
                 "Die Position, zu der sie eine Alternative ist, fehlt",
                 "the position it could replace is missing",
             ),
+            Self::QuantityOpen => {
+                Text::new("Die Menge ist vom Bieter anzugeben", "the bidder has to name the quantity")
+            }
+            Self::BidderTextMissing => Text::new("Eine Bieterangabe fehlt", "a gap for the bidder is not filled in"),
+            Self::Tender(code) => code.text(),
             Self::CatalogPriceChanged => {
                 Text::new("Der Katalogpreis hat sich geändert, er beträgt jetzt", "the catalogue price is now")
             }
@@ -104,6 +122,7 @@ impl Finding {
         match (&self.detail, lang) {
             (None, _) => text.to_owned(),
             (Some(Detail::Placeholder(name)), _) => format!("{text}: {{{name}}}"),
+            (Some(Detail::Text(detail)), _) => format!("{text}: {detail}"),
             (Some(Detail::Price(price)), Lang::De) => format!("{text} {} €", price.to_de()),
             (Some(Detail::Price(price)), Lang::En) => format!("{text} {price} EUR"),
         }
@@ -111,82 +130,95 @@ impl Finding {
 }
 
 impl Store {
-    /// All findings, in the order of the LV.
+    /// All findings: first about the LV as a whole, then in its order.
     pub fn check_boq(&self, id: BoqId) -> Result<Vec<Finding>> {
-        Ok(check(&self.boq_tree(id)?, &self.outdated_catalog_prices(id)?))
-    }
-}
-
-fn check(tree: &BoqTree, new_prices: &HashMap<ItemId, UnitPrice>) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    if tree.items().is_empty() {
-        findings.push(Finding { code: Code::EmptyBoq, oz: String::new(), item_id: None, detail: None });
-    }
-    for section in &tree.sections {
-        check_section(section, new_prices, &mut findings);
-    }
-    let bases: HashSet<u16> = tree
-        .items()
-        .iter()
-        .filter_map(|node| node.item.alternatives.filter(|a| a.serial == 0))
-        .map(|a| a.group)
-        .collect();
-    for node in tree.items() {
-        if node.item.kind == ItemKind::Alternative && node.item.alternatives.is_none_or(|a| !bases.contains(&a.group)) {
-            findings.push(Finding {
-                code: Code::BaseMissing,
-                oz: node.oz.clone(),
-                item_id: Some(node.item.id),
-                detail: None,
-            });
+        let tree = self.boq_tree(id)?;
+        let new_prices = self.outdated_catalog_prices(id)?;
+        let gaps = self.bidder_texts(id)?;
+        let notices = self.tender_notices(id)?;
+        let items = tree.items();
+        let bases = items.iter().filter_map(|node| node.item.alternatives.filter(|a| a.serial == 0)).map(|a| a.group);
+        let mut check =
+            Check { locked: tree.boq.tender.is_some(), new_prices, gaps, bases: bases.collect(), findings: Vec::new() };
+        if items.is_empty() {
+            check.report(Code::EmptyBoq, "", None, None);
         }
-    }
-    findings
-}
-
-fn check_section(node: &SectionNode, new_prices: &HashMap<ItemId, UnitPrice>, findings: &mut Vec<Finding>) {
-    if node.items.is_empty() && node.children.is_empty() {
-        findings.push(Finding { code: Code::EmptySection, oz: node.oz.clone(), item_id: None, detail: None });
-    }
-    for name in placeholder::names(&node.section.title) {
-        let detail = Some(Detail::Placeholder(name));
-        findings.push(Finding { code: Code::PlaceholderOpen, oz: node.oz.clone(), item_id: None, detail });
-    }
-    for item in &node.items {
-        check_item(item, new_prices, findings);
-    }
-    for child in &node.children {
-        check_section(child, new_prices, findings);
+        let by_oz: HashMap<&str, ItemId> = items.iter().map(|node| (node.oz.as_str(), node.item.id)).collect();
+        for Notice { code, oz, detail } in notices {
+            let detail = Some(detail).filter(|detail| !detail.is_empty()).map(Detail::Text);
+            check.report(Code::Tender(code), &oz, by_oz.get(oz.as_str()).copied(), detail);
+        }
+        tree.sections.iter().for_each(|section| check.section(section));
+        Ok(check.findings)
     }
 }
 
-fn check_item(node: &ItemNode, new_prices: &HashMap<ItemId, UnitPrice>, findings: &mut Vec<Finding>) {
-    let item = &node.item;
-    let mut report = |code, detail| {
-        findings.push(Finding { code, oz: node.oz.clone(), item_id: Some(item.id), detail });
-    };
-    if item.short_text.is_empty() {
-        report(Code::ShortTextMissing, None);
+struct Check {
+    /// The texts are a client's, so what is wrong with them is not reported to the bidder.
+    locked: bool,
+    new_prices: HashMap<ItemId, UnitPrice>,
+    gaps: HashMap<ItemId, Vec<BidderText>>,
+    /// The groups of alternatives that have a position to replace.
+    bases: HashSet<u16>,
+    findings: Vec<Finding>,
+}
+
+impl Check {
+    fn report(&mut self, code: Code, oz: &str, item_id: Option<ItemId>, detail: Option<Detail>) {
+        self.findings.push(Finding { code, oz: oz.to_owned(), item_id, detail });
     }
-    if item.long_text.is_empty() {
-        report(Code::LongTextMissing, None);
-    }
-    for name in placeholder::names(&format!("{}\n{}", item.short_text, item.long_text)) {
-        report(Code::PlaceholderOpen, Some(Detail::Placeholder(name)));
-    }
-    if item.unit.is_empty() {
-        report(Code::UnitMissing, None);
-    }
-    if item.quantity == Quantity::ZERO {
-        report(Code::QuantityMissing, None);
-    }
-    match item.unit_price {
-        None => report(Code::PriceMissing, None),
-        Some(UnitPrice::ZERO) => report(Code::PriceZero, None),
-        Some(price) => {
-            if let Some(&today) = new_prices.get(&item.id).filter(|&&today| today != price) {
-                report(Code::CatalogPriceChanged, Some(Detail::Price(today)));
+
+    fn section(&mut self, node: &SectionNode) {
+        if !self.locked {
+            if node.items.is_empty() && node.children.is_empty() {
+                self.report(Code::EmptySection, &node.oz, None, None);
             }
+            for name in placeholder::names(&node.section.title) {
+                self.report(Code::PlaceholderOpen, &node.oz, None, Some(Detail::Placeholder(name)));
+            }
+        }
+        node.items.iter().for_each(|item| self.item(item));
+        node.children.iter().for_each(|child| self.section(child));
+    }
+
+    fn item(&mut self, node: &ItemNode) {
+        let item = &node.item;
+        let mut found = Vec::new();
+        if !self.locked {
+            if item.short_text.is_empty() {
+                found.push((Code::ShortTextMissing, None));
+            }
+            if item.long_text.is_empty() {
+                found.push((Code::LongTextMissing, None));
+            }
+            for name in placeholder::names(&format!("{}\n{}", item.short_text, item.long_text)) {
+                found.push((Code::PlaceholderOpen, Some(Detail::Placeholder(name))));
+            }
+            if item.unit.is_empty() {
+                found.push((Code::UnitMissing, None));
+            }
+            if item.kind == ItemKind::Alternative && item.alternatives.is_none_or(|a| !self.bases.contains(&a.group)) {
+                found.push((Code::BaseMissing, None));
+            }
+        }
+        if item.quantity == Quantity::ZERO {
+            found.push((if item.quantity_open { Code::QuantityOpen } else { Code::QuantityMissing }, None));
+        }
+        match item.unit_price {
+            None => found.push((Code::PriceMissing, None)),
+            Some(UnitPrice::ZERO) => found.push((Code::PriceZero, None)),
+            Some(price) => {
+                if let Some(&today) = self.new_prices.get(&item.id).filter(|&&today| today != price) {
+                    found.push((Code::CatalogPriceChanged, Some(Detail::Price(today))));
+                }
+            }
+        }
+        for gap in self.gaps.get(&item.id).into_iter().flatten().filter(|gap| gap.value.is_empty()) {
+            let caption = if gap.caption.is_empty() { gap.mark.to_string() } else { gap.caption.clone() };
+            found.push((Code::BidderTextMissing, Some(Detail::Text(caption))));
+        }
+        for (code, detail) in found {
+            self.report(code, &node.oz, Some(item.id), detail);
         }
     }
 }

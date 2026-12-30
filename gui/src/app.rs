@@ -1,15 +1,17 @@
 //! The window: what is open and selected, and how the inputs reach the core.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{self, Align, Button, CentralPanel, Frame, Id, Key, Layout, Margin, Modifiers, Panel, RichText, Ui};
 use openava_core::check::Finding;
 use openava_core::din276::CostGroup;
+use openava_core::gaeb;
 use openava_core::i18n::Lang;
 use openava_core::model::{
-    Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemKind, ItemPatch, NewItem, Project, SectionId,
-    SectionKind,
+    BidderText, Boq, BoqId, BoqTree, CatalogEntryId, CatalogText, ItemId, ItemKind, ItemPatch, NewItem, NoteId,
+    Project, SectionId, SectionKind,
 };
 use openava_core::{Quantity, Result, Store, UnitPrice};
 
@@ -34,6 +36,7 @@ pub enum Tab {
 pub enum Selection {
     Section(SectionId),
     Item(ItemId),
+    Note(NoteId),
 }
 
 /// What a click asks for. Views collect these while they draw; they are carried out afterwards.
@@ -57,6 +60,8 @@ pub enum Action {
     Ask(Box<Dialog>),
     Company,
     Offer(BoqId),
+    /// Asks for a client's GAEB file.
+    Import,
 }
 
 impl Action {
@@ -70,6 +75,8 @@ impl Action {
 pub struct OpenBoq {
     pub tree: BoqTree,
     pub findings: Vec<Finding>,
+    /// The gaps in a client's texts.
+    pub bidder_texts: HashMap<ItemId, Vec<BidderText>>,
 }
 
 /// What every view needs while drawing.
@@ -166,7 +173,11 @@ impl App {
         let shown = all.clone().find(|&id| Some(id) == boq).or_else(|| all.next());
 
         self.open = match shown {
-            Some(id) => Some(OpenBoq { tree: self.store.boq_tree(id)?, findings: self.store.check_boq(id)? }),
+            Some(id) => Some(OpenBoq {
+                tree: self.store.boq_tree(id)?,
+                findings: self.store.check_boq(id)?,
+                bidder_texts: self.store.bidder_texts(id)?,
+            }),
             None => None,
         };
         self.catalog_view.read(&self.store)?;
@@ -174,7 +185,9 @@ impl App {
         let (open, catalog) = (&self.open, &self.catalog_view);
         self.drafts.retain(|field| match field {
             Field::Entry(id, _) => catalog.is_selected(id),
-            Field::Item(id, _) => open.as_ref().is_some_and(|o| o.tree.items().iter().any(|i| i.item.id == id)),
+            Field::Item(id, _) | Field::BidderText(id, _) => {
+                open.as_ref().is_some_and(|o| o.tree.items().iter().any(|i| i.item.id == id))
+            }
             Field::SectionTitle(id) => open.as_ref().is_some_and(|o| boq_view::find_section(&o.tree, id).is_some()),
         });
         Ok(())
@@ -220,6 +233,7 @@ impl App {
         let owned = || Some(text.to_owned());
         match field {
             Field::SectionTitle(id) => self.store.rename_section(id, text).map(|_| ()),
+            Field::BidderText(id, mark) => self.store.fill_in(id, mark, text),
             Field::Item(id, field) => {
                 let empty = text.trim().is_empty();
                 let mut patch = ItemPatch::default();
@@ -315,6 +329,10 @@ impl App {
             Action::SelectEntry(id) => self.catalog_view.select(id),
             Action::SetEntryCostGroup(id, group) => self.change_entry(id, |entry| entry.cost_group = group)?,
             Action::Search => {}
+            Action::Import => {
+                self.request = Some(Request::OpenTender);
+                return Ok(());
+            }
             Action::Company => {
                 self.dialog = Some(OpenDialog::new(Dialog::company(&self.store, None)?, &self.store)?);
                 return Ok(());
@@ -381,19 +399,35 @@ impl App {
             Err(TryRecvError::Disconnected) => None,
             Ok(path) => path,
         };
-        let saves = matches!(request, Request::SavePdf(_));
+        let request = request.clone();
         self.waiting = None;
         let Some(path) = path else { return };
-        if saves {
-            match files::save_pdf(path, &std::mem::take(&mut self.pdf)) {
+        let not_read = |error: std::io::Error| format!("{} {error}", texts::NOT_READ.get(self.lang));
+        match request {
+            Request::SavePdf(_) => match files::save_pdf(path, &std::mem::take(&mut self.pdf)) {
                 Ok(path) => self.saved = Some(path.display().to_string()),
                 Err(error) => self.notice = Some(format!("{} {error}", texts::NOT_SAVED.get(self.lang))),
+            },
+            Request::OpenPicture => {
+                let Some(dialog) = &mut self.dialog else { return };
+                match files::read(&path, files::LARGEST_PICTURE) {
+                    Ok(picture) => dialog.set_logo(picture),
+                    Err(error) => dialog.error = Some(not_read(error)),
+                }
             }
-        } else if let Some(dialog) = &mut self.dialog {
-            match files::read_picture(&path) {
-                Ok(picture) => dialog.set_logo(picture),
-                Err(error) => dialog.error = Some(format!("{} {error}", texts::NOT_READ.get(self.lang))),
-            }
+            Request::OpenTender => match files::read(&path, gaeb::MAX_FILE) {
+                Ok(file) => {
+                    let projects =
+                        self.projects.iter().map(|(project, _)| (project.id, project.name.clone())).collect();
+                    let dialog = gaeb::read(&file)
+                        .and_then(|tender| OpenDialog::new(Dialog::import(tender, projects), &self.store));
+                    if let Some(dialog) = self.report(dialog) {
+                        self.notice = None;
+                        self.dialog = Some(dialog);
+                    }
+                }
+                Err(error) => self.notice = Some(not_read(error)),
+            },
         }
     }
 
@@ -464,6 +498,13 @@ impl App {
                 }
             },
         );
+        ui.add_space(2.0);
+        ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+            let import = Button::new(texts::IMPORT.get(lang)).truncate();
+            if ui.add(import).on_hover_text(texts::IMPORT_HINT.get(lang)).clicked() {
+                actions.push(Action::Import);
+            }
+        });
         ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for (project, boqs) in &self.projects {
@@ -512,6 +553,9 @@ impl App {
 
     fn shortcuts(&self, ui: &Ui, actions: &mut Vec<Action>) {
         let (Some(open), Tab::Boq, None) = (&self.open, self.tab, &self.dialog) else { return };
+        if open.tree.boq.tender.is_some() {
+            return;
+        }
         let pressed = |key| ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
         let section = self.boq_view.target_section(&open.tree);
         if pressed(Key::N) {

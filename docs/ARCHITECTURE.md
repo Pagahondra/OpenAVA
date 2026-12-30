@@ -34,7 +34,7 @@ Measured on Linux, 2026-12-30, with throwaway builds:
 
 | Part | Choice | C files compiled |
 |---|---|---|
-| Interface, GAEB XML, PDF, MCP | egui, quick-xml, krilla, rmcp | 0, system libraries are loaded at run time |
+| Interface, GAEB XML, PDF, MCP | egui, roxmltree, krilla, rmcp | 0, system libraries are loaded at run time |
 | Database, option A | SQLite through rusqlite | yes, SQLite itself |
 | Database, option B | Turso 0.8.4, a SQLite rewrite in Rust | 1 (from its dependency `simsimd`) |
 
@@ -72,6 +72,18 @@ stable and the C dependency is gone.
 - Company and offer data live in the tables `company` and `offers`. A new offer suggests number, texts and
   client from earlier ones.
 
+### GAEB tenders
+
+- `core/src/gaeb/` turns a file into a `Tender`: `decode.rs` finds the character encoding, `read.rs` walks
+  the XML, `text.rs` makes plain text of formatted text. Nothing is stored before a person has seen what was read.
+- An imported LV is **locked**. `core` refuses every change except EP, cost group, the quantities the client
+  left open and the gaps for the bidder. The table `tenders` holds the original file for the X84.
+- Whatever OpenAVA shows differently or not at all becomes a **notice** with its OZ, shown before the import and
+  kept in the check. Unknown elements are reported by name. What would lead to a wrong offer, such as a
+  negative quantity, another currency or an OZ that occurs twice, is refused.
+- Order comes from the file (`rank`), not from the numbers, because those need not have leading zeros.
+- Files come from strangers: size, number of nodes and depth are limited, and DTDs with their entities are refused.
+
 ### Tests
 
 The kinds of tests follow BIMCraft, as far as they apply here.
@@ -86,13 +98,13 @@ The kinds of tests follow BIMCraft, as far as they apply here.
 | Does the PDF say everything, in the right place? | `core/tests/offer.rs`, read back with `pdftotext`; `core/src/pdf/tests.rs` |
 | Is the PDF valid? | CI: `qpdf` for the structure, veraPDF for PDF/A-2b |
 | Can an older file still be opened? | `core/tests/files.rs` |
+| Is a tender read completely, and are harmful or damaged files refused? | `core/tests/gaeb.rs`, invented files valid against the official schemas |
 | Does writing overlap, are dialogs within reach, are colours readable? | `gui/tests/layout.rs`, `gui/src/theme.rs` |
 | Can private data slip through? | `scripts/test-private-data-check.sh` |
 | Are scripts, workflows and the links in the guides sound? | CI, `core/tests/docs.rs` |
 
 Still to come with the feature they belong to: exports checked against the official GAEB
-schema (as BIMCraft has its IFC files checked by IfcOpenShell), a limit on the memory that an
-imported file may take, and the MCP server fed with hostile calls.
+schema (as BIMCraft has its IFC files checked by IfcOpenShell), and the MCP server fed with hostile calls.
 
 ## Working with AI
 
@@ -152,8 +164,6 @@ Each feature adds its own migration:
 
 - change sets (0.2): `change_sets`, `proposed_changes`, `change_log`; `version` and `origin`
   on `sections` and `items`
-- GAEB import (0.1): the original X83 of imported LVs with its IDs, because the X84 must refer
-  to them; a lock on their structure, texts and quantities; different digits per level
 
 ## Decisions
 

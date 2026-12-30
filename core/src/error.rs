@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::gaeb::GaebError;
 use crate::i18n::{Lang, Text};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -34,6 +35,9 @@ pub enum Error {
     /// An offer needs a sender.
     CompanyMissing,
     Pdf(String),
+    Gaeb(GaebError),
+    /// The LV came from a client. Only prices and what the client left open can be filled in.
+    Locked,
     /// Quantity × unit price exceeds what GAEB can represent.
     TotalTooLarge,
 }
@@ -46,6 +50,7 @@ pub enum Entity {
     Item,
     CatalogEntry,
     CatalogPrice,
+    BidderText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +79,7 @@ pub enum Field {
     Client,
     Intro,
     Closing,
+    BidderText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +108,7 @@ impl Entity {
             Self::Item => Text::new("Position", "item"),
             Self::CatalogEntry => Text::new("Katalogeintrag", "catalogue entry"),
             Self::CatalogPrice => Text::new("Katalogpreis", "catalogue price"),
+            Self::BidderText => Text::new("Bieterangabe", "gap for the bidder"),
         }
     }
 }
@@ -133,6 +140,7 @@ impl Field {
             Self::Client => Text::new("Empfänger", "client"),
             Self::Intro => Text::new("Einleitung", "opening text"),
             Self::Closing => Text::new("Schlusstext", "closing text"),
+            Self::BidderText => Text::new("Bieterangabe", "gap for the bidder"),
         }
     }
 }
@@ -192,6 +200,7 @@ impl Error {
                     Lang::En => format!("the PDF could not be created: {e}"),
                 };
             }
+            Self::Gaeb(e) => return e.message(lang),
             Self::NotFound(entity) => {
                 let name = entity.text().get(lang);
                 return match lang {
@@ -220,6 +229,10 @@ impl Error {
             Self::NewerSchema => Text::new(
                 "Die Datei stammt aus einer neueren Version von OpenAVA",
                 "the file was written by a newer version of OpenAVA",
+            ),
+            Self::Locked => Text::new(
+                "Das LV stammt vom Auftraggeber; ändern lassen sich nur Preise und offene Angaben",
+                "the LV is the client's; only prices and what was left open can be changed",
             ),
             Self::NumbersExhausted => Text::new("Hier ist keine Nummer mehr frei", "no free number is left here"),
             Self::SectionHasItems => Text::new(
@@ -271,6 +284,12 @@ impl std::error::Error for Error {
             Self::Database(e) => Some(e),
             _ => None,
         }
+    }
+}
+
+impl From<GaebError> for Error {
+    fn from(e: GaebError) -> Self {
+        Self::Gaeb(e)
     }
 }
 

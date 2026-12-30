@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+mod tender;
+
 use openava_core::i18n::Lang;
 use openava_core::model::*;
 use openava_core::pdf::offer_pdf;
@@ -186,6 +188,19 @@ fn hostile_texts_in_every_function() {
             quiet(s.save_offer(ids.boq, &hostile));
             s.offer(ids.boq, Lang::En).unwrap();
         }
+
+        quiet(gaeb::read(t.as_bytes()));
+        let escaped = t.replace('&', "&amp;").replace('<', "&lt;");
+        for number in ["1", t] {
+            let items = tender::item(&number.replace(['&', '<', '"'], "?"), "1", &escaped);
+            if let Ok(tender) = gaeb::read(tender::around(&format!("<Itemlist>{items}</Itemlist>")).as_bytes()) {
+                quiet(s.import_tender(Some(ids.project), &tender));
+            }
+        }
+        let boq = s.import_tender(None, &gaeb::read(tender::TENDER.as_bytes()).unwrap()).unwrap().id;
+        let first = s.boq_tree(boq).unwrap().items()[0].item.id;
+        quiet(s.fill_in(first, 1, t));
+        assert!(s.bidder_texts(boq).unwrap()[&first].iter().all(|gap| gap.value.chars().count() <= 1_000));
 
         din276::search(t);
         placeholder::names(t);
