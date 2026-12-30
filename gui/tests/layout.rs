@@ -114,7 +114,17 @@ fn catalogue() {
 
 #[test]
 fn dialogs_and_menus() {
-    let mut w = window(crowded());
+    let store = crowded();
+    let backup = temporary("layout.openava");
+    store.back_up(&backup).unwrap();
+    let mut w = window(store);
+    choose(&mut w, Some(backup.clone()));
+    press(&mut w, "Daten");
+    look(&mut w, "data menu");
+    press(&mut w, "Sicherung wiederherstellen …");
+    look(&mut w, "restore");
+    std::fs::remove_file(backup).unwrap();
+    press(&mut w, "Abbrechen");
     let item = "01.01.01.01.0010";
     for button in ["+ Neues Projekt", "LV bearbeiten", "LV löschen"] {
         press(&mut w, button);

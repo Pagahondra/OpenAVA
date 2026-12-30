@@ -15,6 +15,11 @@ pub enum Error {
     NotOpenAva,
     /// The file was written by a newer version of OpenAVA.
     NewerSchema,
+    /// A backup that is incomplete or was changed.
+    DamagedBackup,
+    BackupFailed(String),
+    /// Without a copy in the old format, a file is not upgraded.
+    NoCopyBeforeUpgrade(String),
     NotFound(Entity),
     Invalid(Field, Problem),
     /// Another title or position already has this number.
@@ -204,6 +209,24 @@ impl Error {
                     Lang::En => format!("the PDF could not be created: {e}"),
                 };
             }
+            Self::BackupFailed(e) => {
+                return match lang {
+                    Lang::De => format!("Die Sicherung konnte nicht geschrieben werden: {e}"),
+                    Lang::En => format!("the backup could not be written: {e}"),
+                };
+            }
+            Self::NoCopyBeforeUpgrade(e) => {
+                return match lang {
+                    Lang::De => format!(
+                        "Diese Version stellt die Daten auf ein neues Format um. Vorher legt sie eine Kopie an, und das \
+                         ist nicht gelungen: {e}. Die Daten sind unverändert"
+                    ),
+                    Lang::En => format!(
+                        "this version changes the format of the data. It makes a copy first, and that failed: {e}. \
+                         The data are unchanged"
+                    ),
+                };
+            }
             Self::Gaeb(e) => return e.message(lang),
             Self::NotFound(entity) => {
                 let name = entity.text().get(lang);
@@ -229,6 +252,9 @@ impl Error {
             }
             Self::NotOpenAva => {
                 Text::new("Die Datei ist keine OpenAVA-Datenbank", "the file is not an OpenAVA database")
+            }
+            Self::DamagedBackup => {
+                Text::new("Die Sicherung ist beschädigt oder unvollständig", "the backup is damaged or incomplete")
             }
             Self::NewerSchema => Text::new(
                 "Die Datei stammt aus einer neueren Version von OpenAVA",

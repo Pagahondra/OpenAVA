@@ -624,3 +624,44 @@ fn a_tender_goes_into_an_existing_project_or_nowhere() {
     press(&mut w, "Ausschreibung einlesen …");
     w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Datei konnte nicht gelesen werden:")));
 }
+
+#[test]
+fn all_data_are_saved_and_restored() {
+    let mut store = small();
+    store.save_company(&company()).unwrap();
+    let mut w = window(store);
+    let path = temporary("backup");
+    let file = path.with_extension("openava");
+    let asked = choose(&mut w, Some(path.clone()));
+    let menu = |w: &mut Window, entry: &str| {
+        press(w, "Daten");
+        press(w, entry);
+    };
+    // What is still being typed belongs into the backup.
+    write(&mut w, "Kurztext 01.0010", "Wand 30 cm");
+    menu(&mut w, "Sicherung speichern …");
+    let today = w.state().store().today().unwrap();
+    assert_eq!(*asked.borrow(), [Request::SaveBackup(format!("OpenAVA {today}.openava"))]);
+    w.get_by_label(&format!("Sicherung gespeichert: {}", file.display()));
+    // Nobody was asked about replacing it.
+    menu(&mut w, "Sicherung speichern …");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Sicherung konnte nicht geschrieben werden")));
+
+    enter(&mut w, "Kurztext 01.0010", "Etwas anderes");
+    choose(&mut w, Some(file.clone()));
+    menu(&mut w, "Sicherung wiederherstellen …");
+    for line in ["Musterbau GmbH", "Musterhaus (1 LV)"] {
+        w.get_by_label(line);
+    }
+    press(&mut w, "Abbrechen");
+    assert_eq!(value(&w, "Kurztext 01.0010"), "Etwas anderes");
+    menu(&mut w, "Sicherung wiederherstellen …");
+    press(&mut w, "Wiederherstellen");
+    assert_eq!(value(&w, "Kurztext 01.0010"), "Wand 30 cm");
+    w.get_by(|n| n.value().is_some_and(|v| v.starts_with("Die Sicherung ist wiederhergestellt.")));
+
+    std::fs::write(&file, "something else").unwrap();
+    menu(&mut w, "Sicherung wiederherstellen …");
+    w.get_by_label("Die Datei ist keine OpenAVA-Datenbank");
+    std::fs::remove_file(file).unwrap();
+}

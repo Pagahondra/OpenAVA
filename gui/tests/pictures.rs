@@ -71,6 +71,15 @@ fn all_views() {
     );
     picture(&mut window, "11-offer");
     press(&mut window, "Abbrechen");
+    let backup = temporary("picture.openava");
+    window.state().store().back_up(&backup).unwrap();
+    choose(&mut window, Some(backup.clone()));
+    press(&mut window, "Daten");
+    picture(&mut window, "19-data");
+    press(&mut window, "Sicherung wiederherstellen …");
+    picture(&mut window, "20-restore");
+    std::fs::remove_file(backup).unwrap();
+    press(&mut window, "Abbrechen");
     window.ctx.set_theme(Theme::Dark);
     press(&mut window, "Leistungsverzeichnis");
     picture(&mut window, "6-dark");

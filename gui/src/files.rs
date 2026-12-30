@@ -1,9 +1,10 @@
 //! Asking for a file with the dialog of the operating system.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
+use openava_core::BACKUP_ENDING;
 use openava_core::i18n::Lang;
 
 use crate::texts;
@@ -15,6 +16,9 @@ pub enum Request {
     Save(FileKind, String),
     OpenPicture,
     OpenTender,
+    /// Where to store all data, with a suggested name.
+    SaveBackup(String),
+    OpenBackup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +47,6 @@ pub type Chooser = Box<dyn FnMut(&Request, Lang, &eframe::Frame) -> Receiver<Opt
 /// The window goes on working while the dialog is open.
 pub fn system_dialog(request: &Request, lang: Lang, window: &eframe::Frame) -> Receiver<Option<PathBuf>> {
     let dialog = rfd::AsyncFileDialog::new().set_parent(window);
-    let (sender, receiver) = channel();
-    // macOS wants the dialog to be made here; only the waiting is done elsewhere. If the window
-    // is gone in the meantime, nobody needs the answer.
     match request {
         Request::Save(kind, name) => {
             let (label, endings) = match kind {
@@ -53,21 +54,32 @@ pub fn system_dialog(request: &Request, lang: Lang, window: &eframe::Frame) -> R
                 FileKind::X83 => (texts::GAEB_TENDER.get(lang), vec!["X83", "x83"]),
                 FileKind::X84 => (texts::GAEB_OFFER.get(lang), vec!["X84", "x84"]),
             };
-            let answer = dialog.add_filter(label, &endings).set_file_name(name).save_file();
-            std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
+            wait_for(dialog.add_filter(label, &endings).set_file_name(name).save_file())
+        }
+        Request::SaveBackup(name) => {
+            wait_for(dialog.add_filter(texts::BACKUP.get(lang), &[BACKUP_ENDING]).set_file_name(name).save_file())
         }
         Request::OpenPicture => {
-            let answer = dialog.add_filter(texts::PICTURE.get(lang), &["png", "jpg", "jpeg"]).pick_file();
-            std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
+            wait_for(dialog.add_filter(texts::PICTURE.get(lang), &["png", "jpg", "jpeg"]).pick_file())
         }
         Request::OpenTender => {
             // Some systems distinguish capital letters.
             let endings = ["x83", "X83", "x82", "X82", "x81", "X81", "xml", "XML"];
             let dialog = dialog.add_filter(texts::GAEB_FILE.get(lang), &endings);
-            let answer = dialog.add_filter(texts::ALL_FILES.get(lang), &["*"]).pick_file();
-            std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
+            wait_for(dialog.add_filter(texts::ALL_FILES.get(lang), &["*"]).pick_file())
+        }
+        Request::OpenBackup => {
+            let dialog = dialog.add_filter(texts::BACKUP.get(lang), &[BACKUP_ENDING, "db"]);
+            wait_for(dialog.add_filter(texts::ALL_FILES.get(lang), &["*"]).pick_file())
         }
     }
+}
+
+/// macOS wants the dialog to be made by the window; only the waiting is done elsewhere.
+fn wait_for(answer: impl Future<Output = Option<rfd::FileHandle>> + Send + 'static) -> Receiver<Option<PathBuf>> {
+    let (sender, receiver) = channel();
+    // If the window is gone in the meantime, nobody needs the answer.
+    std::thread::spawn(move || sender.send(pollster::block_on(answer).map(|file| file.path().to_owned())));
     receiver
 }
 
@@ -78,18 +90,23 @@ pub fn name(title: &str, kind: FileKind) -> String {
     format!("{}.{}", title.trim_matches([' ', '.']), kind.ending())
 }
 
-/// Writes the file and returns where it went. Not every file dialog adds the ending by itself. If it is
-/// added here, nobody was asked about a file that has this name already, so that one is left alone.
-pub fn save(chosen: PathBuf, kind: FileKind, data: &[u8]) -> std::io::Result<PathBuf> {
-    if chosen.extension().is_some_and(|ending| ending.eq_ignore_ascii_case(kind.ending())) {
-        std::fs::write(&chosen, data)?;
+/// Where to write, with the ending that not every file dialog adds by itself. If it is added here, nobody
+/// was asked about a file that has this name already, so that one is left alone.
+pub fn target(chosen: PathBuf, ending: &str) -> std::io::Result<PathBuf> {
+    if chosen.extension().is_some_and(|there| there.eq_ignore_ascii_case(ending)) {
         return Ok(chosen);
     }
     let mut name = chosen.into_os_string();
     name.push(".");
-    name.push(kind.ending());
+    name.push(ending);
     let path = PathBuf::from(name);
-    std::fs::File::create_new(&path)?.write_all(data)?;
+    if path.exists() { Err(std::io::ErrorKind::AlreadyExists.into()) } else { Ok(path) }
+}
+
+/// Writes the file and returns where it went.
+pub fn save(chosen: PathBuf, kind: FileKind, data: &[u8]) -> std::io::Result<PathBuf> {
+    let path = target(chosen, kind.ending())?;
+    std::fs::write(&path, data)?;
     Ok(path)
 }
 

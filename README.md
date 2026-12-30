@@ -62,9 +62,10 @@ and GAEB files from other AVA programs have not been tried so far.
 | **Prices** | Sums per Titel, VAT, Zuschlagspositionen of a tender in percent |
 | **Offer** | PDF with letterhead, logo, texts, sums and page numbers |
 | **Catalogue** | Texts with placeholders such as `{Dicke}`, dated prices |
+| **Backup** | All data in one file, and back; a copy is kept before a new version changes the format |
 | **Checks** | Missing prices, texts and bidder's details, with a click to the position |
 
-Next up are a backup and packages for Windows, Linux and macOS. The order is in the [roadmap](ROADMAP.md).
+Next up are packages for Windows, Linux and macOS. The order is in the [roadmap](ROADMAP.md).
 
 ## Try it
 

@@ -14,8 +14,8 @@ mod widgets;
 use std::path::Path;
 
 use eframe::egui;
-use openava_core::Store;
 use openava_core::i18n::Lang;
+use openava_core::{Error, Store};
 
 pub use app::App;
 pub use files::{Chooser, FileKind, Request};
@@ -39,7 +39,12 @@ pub fn run(path: &Path) -> eframe::Result {
                 Ok(store) => Box::new(App::new(cc, store)),
                 Err(error) => {
                     theme::apply(&cc.egui_ctx);
-                    Box::new(Failure(format!("{}\n\n{path}", error.message(Lang::default()))))
+                    let lang = Lang::default();
+                    let mut text = format!("{}\n\n{path}", error.message(lang));
+                    if matches!(error, Error::Database(_) | Error::NotOpenAva) {
+                        text = format!("{text}\n\n{}", texts::CANNOT_OPEN.get(lang));
+                    }
+                    Box::new(Failure(text))
                 }
             })
         }),
@@ -52,7 +57,9 @@ struct Failure(String);
 impl eframe::App for Failure {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.centered_and_justified(|ui| ui.label(egui::RichText::new(&self.0).size(16.0)));
+            ui.set_max_width(700.0_f32.min(ui.available_width()));
+            ui.add_space(40.0);
+            ui.label(egui::RichText::new(&self.0).size(16.0));
         });
     }
 }
