@@ -36,8 +36,23 @@ reach GitHub. Read [docs/REPOSITORY.md](docs/REPOSITORY.md#private-data).
 `main` only changes through merged pull requests: branch, push, open a pull request,
 wait for green CI, merge with a merge commit.
 
+## Tests grow with the code
+
+- A feature comes with its tests in the same pull request, including wrong input and
+  the limits. What cannot be tested automatically is named in the pull request.
+- A bug first gets a test that shows it, then the fix.
+- Test through the public interface where possible: `core/tests/` by topic. Unit tests
+  beside the code are for small, tricky functions such as number parsing.
+- Tests check results a person can verify, such as amounts worked out by hand, not
+  whatever the code happens to return.
+- Exports are checked against their official format, not only against our own reader.
+- Changes to the hooks or the private data check are covered by
+  `scripts/test-private-data-check.sh`.
+- Docs that a change makes wrong are corrected in the same pull request.
+
 ## Before committing
 
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
+    scripts/test-private-data-check.sh    # after changing hooks or scripts
